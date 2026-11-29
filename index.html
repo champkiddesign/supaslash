@@ -170,6 +170,54 @@
       </div>
     </div>
 
+    <div id="session-window-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="session-window-modal-title">
+      <div class="clear-session-modal-card session-window-modal-card">
+        <h3 id="session-window-modal-title" class="clear-session-modal-title">Session time</h3>
+        <div class="session-window-modal-body">
+          <div class="session-window-field">
+            <label for="session-window-start-input" class="billable-field-label">Start</label>
+            <input id="session-window-start-input" type="text" class="session-window-input" placeholder="10:00 AM" autocomplete="off" />
+          </div>
+          <div class="session-window-field">
+            <label for="session-window-end-input" class="billable-field-label">End</label>
+            <input id="session-window-end-input" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
+          </div>
+          <p id="session-window-fit" class="session-window-fit hidden"></p>
+        </div>
+        <div class="clear-session-modal-actions">
+          <button id="session-window-done-btn" class="clear-session-modal-btn" type="button">Done</button>
+          <button id="session-window-clear-btn" class="clear-session-modal-btn" type="button">Clear</button>
+          <button id="session-window-cancel-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="gantt-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-modal-title">
+      <div class="clear-session-modal-card gantt-modal-card">
+        <h3 id="gantt-modal-title" class="clear-session-modal-title">Scheduler</h3>
+        <div id="gantt-window" class="gantt-window">
+          <label class="gantt-window-field">
+            <span class="billable-field-label">Start</span>
+            <input id="gantt-window-start" type="text" class="session-window-input" placeholder="10:00 AM" autocomplete="off" />
+          </label>
+          <label class="gantt-window-field">
+            <span class="billable-field-label">End</span>
+            <input id="gantt-window-end" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
+          </label>
+          <button type="button" id="gantt-window-clear" class="gantt-window-clear">Clear</button>
+        </div>
+        <p id="gantt-window-fit" class="session-window-fit hidden"></p>
+        <p id="gantt-modal-range" class="gantt-modal-range hidden"></p>
+        <div id="gantt-chart" class="gantt-chart"></div>
+        <div id="gantt-unscheduled" class="gantt-unscheduled"></div>
+        <div class="clear-session-modal-actions">
+          <button id="gantt-done-btn" class="clear-session-modal-btn" type="button">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="gantt-color-menu" class="gantt-color-menu hidden" role="menu" aria-label="Task color"></div>
+
     <div id="quick-start-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="quick-start-modal-title">
       <div class="clear-session-modal-card quick-start-modal-card">
         <div class="quick-start-modal-heading">
@@ -563,6 +611,14 @@
       <button type="button" class="design-sprint-wrap-up-toast-message">Finishing up. Add more time?</button>
       <button type="button" class="design-sprint-wrap-up-toast-close" aria-label="Close">×</button>
     </div>
+    <div id="design-sprint-fullscreen-hero" class="design-sprint-fullscreen-hero hidden" aria-hidden="true">
+      <span id="design-sprint-fullscreen-hero-time" class="design-sprint-fullscreen-hero-time"></span>
+      <span id="design-sprint-fullscreen-hero-task" class="design-sprint-fullscreen-hero-task"></span>
+    </div>
+    <div id="design-sprint-fullscreen-left" class="design-sprint-fullscreen-readout design-sprint-fullscreen-left hidden" aria-hidden="true" aria-label="Session time left">
+      <span class="design-sprint-fullscreen-readout-label">Left in session</span>
+      <span id="design-sprint-fullscreen-left-time" class="design-sprint-fullscreen-readout-time"></span>
+    </div>
     <div id="design-sprint-track" class="design-sprint-track"></div>
     <div id="design-sprint-fullscreen-timer" class="design-sprint-fullscreen-readout design-sprint-fullscreen-timer hidden" aria-hidden="true" aria-label="Timer">
       <span class="design-sprint-fullscreen-readout-label">Timer</span>
@@ -584,6 +640,8 @@
       <div class="design-sprint-fullscreen-menu-wrap">
         <div id="design-sprint-fullscreen-options" class="design-sprint-fullscreen-options hidden" role="menu" aria-label="Fullscreen options">
           <button id="design-sprint-show-time-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show the timer</button>
+          <button id="design-sprint-show-big-timer-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show the big timer</button>
+          <button id="design-sprint-show-left-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show Session Left</button>
           <button id="design-sprint-show-clock-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show the clock</button>
           <button id="design-sprint-show-pomodoro-btn" class="design-sprint-fullscreen-option hidden" type="button" role="menuitemcheckbox" aria-checked="false">Show the pomodoro</button>
           <button id="design-sprint-show-progress-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show Percentage Worked</button>

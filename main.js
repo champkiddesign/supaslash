@@ -86,6 +86,7 @@ let designSprintClickThrough = false;
 let designSprintForwardMouse = false;
 let designSprintToastCapture = false;
 let designSprintShortcutWanted = false;
+let focusFullscreenShortcutWanted = false;
 let timerHideShortcutWanted = false;
 let registeredShortcutOwner = null;
 let designSprintFullscreenShortcutRegistered = false;
@@ -585,8 +586,13 @@ function focusMainWindowForDesignSprint() {
   mainWindow.focus();
 }
 
+function setFocusFullscreenShortcutEnabled(enabled) {
+  focusFullscreenShortcutWanted = !!enabled;
+  syncDesignSprintFullscreenShortcut();
+}
+
 function syncDesignSprintFullscreenShortcut() {
-  const shouldRegister = !!designSprintShortcutWanted;
+  const shouldRegister = !!focusFullscreenShortcutWanted;
   if (shouldRegister === designSprintFullscreenShortcutRegistered) return;
   if (designSprintFullscreenShortcutRegistered) {
     globalShortcut.unregister(DESIGN_SPRINT_FULLSCREEN_SHORTCUT);
@@ -595,8 +601,8 @@ function syncDesignSprintFullscreenShortcut() {
   if (!shouldRegister) return;
   const registered = globalShortcut.register(DESIGN_SPRINT_FULLSCREEN_SHORTCUT, () => {
     if (!isLiveWindow(mainWindow)) return;
-    focusMainWindowForDesignSprint();
     mainWindow.webContents.send('design-sprint-fullscreen-shortcut');
+    focusMainWindowForDesignSprint();
   });
   if (!registered) {
     console.error('Failed to register shortcut', DESIGN_SPRINT_FULLSCREEN_SHORTCUT);
@@ -643,6 +649,7 @@ function setTimerHideShortcutEnabled(enabled) {
 
 function clearAppShortcuts() {
   designSprintShortcutWanted = false;
+  focusFullscreenShortcutWanted = false;
   timerHideShortcutWanted = false;
   syncAppShortcut();
 }
@@ -863,6 +870,7 @@ function applyWindowPresentation(mode) {
 function applyWindowSize(mode, options = {}) {
   if (!isLiveWindow(mainWindow)) return;
   currentWindowMode = mode;
+  setFocusFullscreenShortcutEnabled(mode === 'focus');
   const size = WINDOW_SIZES[mode] || WINDOW_SIZES.edit;
   const display = getMainDisplay();
   const { x: areaX, y: areaY, width: areaWidth, height: areaHeight } = display.workArea;

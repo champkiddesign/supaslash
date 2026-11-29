@@ -24,6 +24,8 @@ const PROGRESS_KEYS = [
   'designSprintMode',
   'designSprintFullscreen',
   'designSprintShowTime',
+  'designSprintShowBigTimer',
+  'designSprintShowLeft',
   'designSprintShowClock',
   'designSprintShowPomodoro',
   'designSprintShowProgress',

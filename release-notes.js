@@ -1,4 +1,29 @@
 const RELEASES = {
+  '1.0.20': {
+    releasedAt: '2026-11-28',
+    slides: [
+      {
+        title: 'Scheduler',
+        description: 'Turn on Scheduler in Labs, then open it from the pill on a session or in the queue. Set an optional start and end, or leave the day open from midnight. Drag each task into any open stretch, and pull either end to change how long it is. Tasks still cannot overlap. Right-click a task to give it a color.',
+      },
+      {
+        title: 'Free time',
+        description: 'A gap between scheduled tasks shows up in Sprint as Free Time, sized like any other task. Move a task later and put another one first, and Sprint picks up with the one that is now earliest.',
+      },
+      {
+        title: 'A bigger sprint clock',
+        description: 'In Sprint fullscreen, Show the big timer puts the countdown in the middle of the screen with the task name under it. Show Session Left adds how much of the planned session is still ahead.',
+      },
+      {
+        title: 'Breaks on the clock',
+        description: 'Pomodoro can pause the task for a break, or let the break come out of the session while the task keeps running. Either way, the task name switches to the break title and how long is left. On the sprint bar, marks show where the next breaks fall.',
+      },
+      {
+        title: 'Fullscreen from the keyboard',
+        description: 'Press Control–Option–F during a timer session to go fullscreen. The same shortcut still toggles Sprint fullscreen.',
+      },
+    ],
+  },
   '1.0.19': {
     releasedAt: '2026-11-20',
     slides: [
