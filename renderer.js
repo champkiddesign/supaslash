@@ -489,6 +489,7 @@ let pendingBillableSessionId = null;
 let pendingSessionWindowId = null;
 let ganttTarget = null;
 let ganttDrag = null;
+let ganttCreateDraft = null;
 let ganttSuppressBackdropClick = false;
 let ganttColorTaskIndex = null;
 let billableSnapshot = null;
@@ -555,7 +556,7 @@ const FOCUS_BAR_BASE_MIN_WIDTH = 300;
 const FOCUS_BAR_BASE_MAX_WIDTH = 450;
 const FOCUS_BAR_ACTIONS_OPEN_EXTRA = 192;
 const FOCUS_BAR_SCALE_SMALL = 0.75;
-const DESIGN_SPRINT_BAR_HEIGHT = 30;
+const DESIGN_SPRINT_BAR_HEIGHT = 18;
 const DESIGN_SPRINT_WRAP_UP_TOAST_EXTRA = 44;
 const DESIGN_SPRINT_TASK_MENU_GAP = 10;
 const DESIGN_SPRINT_TASK_MENU_MIN_EXTRA = 52;
@@ -1041,11 +1042,13 @@ function getDesignSprintSegmentLabelHtml(task, taskIndex) {
 }
 
 function syncDesignSprintSegmentLabelElement(segment, task, taskIndex) {
-  const labelEl = segment.querySelector('.design-sprint-segment-label');
-  if (!labelEl) return;
+  const html = getDesignSprintSegmentLabelHtml(task, taskIndex);
   const segmentState = getDesignSprintSegmentState(task, taskIndex);
-  labelEl.innerHTML = getDesignSprintSegmentLabelHtml(task, taskIndex);
-  labelEl.title = segmentState === 'completed' ? task.text : getDesignSprintSegmentLabelText(task, taskIndex);
+  const title = segmentState === 'completed' ? task.text : getDesignSprintSegmentLabelText(task, taskIndex);
+  segment.querySelectorAll('.design-sprint-segment-label').forEach((labelEl) => {
+    labelEl.innerHTML = html;
+    labelEl.title = title;
+  });
 }
 
 function shouldShowDesignSprintSegmentProgress(task, taskIndex, segmentState) {
@@ -1069,7 +1072,14 @@ function syncDesignSprintSegmentProgressElement(segment, task, taskIndex, segmen
   if (!progressEl) {
     progressEl = document.createElement('div');
     progressEl.className = 'design-sprint-segment-progress';
+    const fill = document.createElement('div');
+    fill.className = 'design-sprint-segment-label design-sprint-segment-label--fill';
+    progressEl.appendChild(fill);
     track.appendChild(progressEl);
+  } else if (!progressEl.querySelector('.design-sprint-segment-label--fill')) {
+    const fill = document.createElement('div');
+    fill.className = 'design-sprint-segment-label design-sprint-segment-label--fill';
+    progressEl.appendChild(fill);
   }
 
   const progressPct = (getDesignSprintProgressRatio(task, taskIndex) * 100).toFixed(2);
@@ -1177,10 +1187,10 @@ function renderDesignSprintBar() {
         tabindex="${interactive ? '0' : '-1'}"
         aria-label="${segmentState === 'current' ? `Current task: ${escapeHtml(task.text)}` : escapeHtml(label)}"
       >
-        <div class="design-sprint-segment-label" title="${escapeHtml(label)}">${labelHtml}</div>
         <div class="design-sprint-segment-track">
+          <div class="design-sprint-segment-label design-sprint-segment-label--base" title="${escapeHtml(label)}">${labelHtml}</div>
           ${shouldShowDesignSprintSegmentProgress(task, taskIndex, segmentState)
-    ? `<div class="design-sprint-segment-progress" style="--design-sprint-progress: ${progressPct}%;"></div>`
+    ? `<div class="design-sprint-segment-progress" style="--design-sprint-progress: ${progressPct}%;"><div class="design-sprint-segment-label design-sprint-segment-label--fill" title="${escapeHtml(label)}">${labelHtml}</div></div>`
     : ''}
         </div>
       </div>
@@ -6597,25 +6607,24 @@ function renderGanttChart() {
     ];
   });
 
-  const empty = layout.length
+  const empty = layout.length || ganttCreateDraft
     ? ''
-    : '<p class="gantt-empty">Add a time to a task to place it on this row.</p>';
+    : '<p class="gantt-empty">Drag an empty stretch to add a task.</p>';
   const colorNote = layout.length ? ' Right-click a task to change its color or delete it.' : '';
-  const hint = layout.length
-    ? `<p class="gantt-hint">Drag a task to move it. Drag a dot to change its length.${colorNote}</p>`
-    : '';
+  const hint = `<p class="gantt-hint">Drag empty space to add a task. Drop one task on another to swap. Drag a dot to change its length.${colorNote}</p>`;
 
   ganttChart.innerHTML = `
     <div class="gantt-axis">${axis}</div>
     <div class="gantt-lane">
       <div class="gantt-lane-fill">
-        ${segments || empty}
+        ${segments}${ganttCreateDraftMarkup(span)}${segments || ganttCreateDraft ? '' : empty}
       </div>
       ${joints.join('')}
     </div>
     ${hint}
   `;
   fitGanttSegmentLabels();
+  bindGanttCreateInput();
 
   if (!unscheduled.length) {
     ganttUnscheduled.innerHTML = '';
@@ -6745,6 +6754,7 @@ function openGanttChart(kind, sessionId) {
 
 function closeGanttChart() {
   const returnToSprint = sprintSchedulerOpen && isDesignSprintFocus();
+  ganttCreateDraft = null;
   endGanttDrag();
   hideGanttColorMenu();
   ganttTarget = null;
@@ -6777,32 +6787,54 @@ function commitGanttDurations(durs) {
   return changed;
 }
 
-function addFreeDayTask(entry, timeline) {
-  const span = timeline.span;
-  const intervals = getFreeDayLayout(timeline).map((item) => [item.offset, item.offset + item.dur]);
-  const wanted = entry.task.limitMs > 0 ? taskDurationMinutes(entry.task) : 30;
+function snappedGanttDuration(minutes, span) {
   const snap = ganttSnapSize(span);
-  let dur = Math.floor(wanted / snap) * snap;
-  if (dur < 1) dur = wanted;
-  const gaps = freeDayGaps(intervals, span);
-  let fit = gaps.find(([start, end]) => end - start >= dur);
-  if (!fit) {
-    if (!gaps.length) {
-      showAppAlert('There is not enough room on this schedule to add another task.', { title: 'Schedule is full' });
-      return;
-    }
-    fit = gaps.reduce((longest, gap) => (
-      gap[1] - gap[0] > longest[1] - longest[0] ? gap : longest
-    ));
-    const room = fit[1] - fit[0];
-    dur = room >= snap ? Math.floor(room / snap) * snap : Math.max(1, Math.floor(room));
+  const wanted = Math.max(1, Math.round(minutes));
+  if (snap <= 1) return wanted;
+  return Math.max(snap, Math.round(wanted / snap) * snap);
+}
+
+function packGanttTasksInOrder(tasks, durations, timeline) {
+  let offset = 0;
+  tasks.forEach((task, index) => {
+    const dur = Math.max(1, durations[index] || 1);
+    task.limitMs = dur * 60000;
+    task.windowStartMinutes = timelineClock(timeline, offset);
+    offset += dur;
+  });
+}
+
+function finishGanttEdit(changed) {
+  if (!changed) {
+    renderGanttChart();
+    return;
   }
-  entry.task.windowStartMinutes = timelineClock(timeline, fit[0]);
-  entry.task.limitMs = dur * 60000;
-  assignGanttColors(getGanttEntries().map((item) => item.task).filter((task) => taskOffsetOnTimeline(task, timeline) != null));
+  if (ganttTarget?.kind !== 'planned') syncFreeTimeTasks();
   persist();
   renderGanttChart();
+  if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
   renderEditView();
+}
+
+function addFreeDayTask(entry, timeline) {
+  const span = timeline.span;
+  const layout = getFreeDayLayout(timeline);
+  const wanted = entry.task.limitMs > 0 ? taskDurationMinutes(entry.task) : 30;
+  const dur = snappedGanttDuration(wanted, span);
+  const latestEnd = layout.reduce((end, item) => Math.max(end, item.offset + item.dur), 0);
+  if (latestEnd + dur <= span) {
+    entry.task.windowStartMinutes = timelineClock(timeline, latestEnd);
+    entry.task.limitMs = dur * 60000;
+  } else {
+    const ordered = [...layout.map((item) => item.task), entry.task];
+    const durations = fitDurationsToSpan(
+      ordered.map((task, index) => (index === ordered.length - 1 ? dur : taskDurationMinutes(task))),
+      span,
+    );
+    packGanttTasksInOrder(ordered, durations, timeline);
+  }
+  assignGanttColors(getGanttEntries().map((item) => item.task).filter((task) => taskOffsetOnTimeline(task, timeline) != null));
+  finishGanttEdit(true);
 }
 
 function addGanttTask(index) {
@@ -6842,25 +6874,18 @@ function syncGanttTimeGuides(start, dur, span, startTime, endTime) {
   endGuide?.classList.toggle('gantt-time-guide--below', dur / span < 0.12);
 }
 
-function paintFreeGanttDrag() {
-  if (!ganttDrag?.free || !ganttDrag.next || !ganttChart) return;
-  const timeline = getGanttTimeline();
-  const span = timeline.span;
-  const { start, dur } = ganttDrag.next;
-  const segment = ganttChart.querySelector(`.gantt-segment[data-task-index="${ganttDrag.taskIndex}"]`);
-  if (segment) {
-    segment.style.left = `${(start / span) * 100}%`;
-    segment.style.width = `${(dur / span) * 100}%`;
-    const name = segment.querySelector('.gantt-segment-label')?.textContent || 'Task';
-    segment.title = `${name} · ${ganttRangeLabel(timeline, start, dur)}. Right-click to change color.`;
-    fitGanttSegmentLabel(segment);
-  }
+function paintGanttSegmentAt(segment, start, dur, span, timeline) {
+  if (!segment) return;
+  segment.style.left = `${(start / span) * 100}%`;
+  segment.style.width = `${(dur / span) * 100}%`;
+  const name = segment.querySelector('.gantt-segment-label')?.textContent || 'Task';
+  segment.title = `${name} · ${ganttRangeLabel(timeline, start, dur)}. Right-click to change color.`;
+  fitGanttSegmentLabel(segment);
+  const taskIndex = segment.dataset.taskIndex;
   const startTime = formatClockMinutes(timelineClock(timeline, start));
   const endTime = formatClockMinutes(timelineClock(timeline, start + dur));
-  if (ganttDrag.mode === 'move') syncGanttTimeGuides(start, dur, span, startTime, endTime);
-  else clearGanttTimeGuides();
-  const startJoint = ganttChart.querySelector(`.gantt-joint[data-task-index="${ganttDrag.taskIndex}"][data-joint="start"]`);
-  const endJoint = ganttChart.querySelector(`.gantt-joint[data-task-index="${ganttDrag.taskIndex}"][data-joint="end"]`);
+  const startJoint = ganttChart.querySelector(`.gantt-joint[data-task-index="${taskIndex}"][data-joint="start"]`);
+  const endJoint = ganttChart.querySelector(`.gantt-joint[data-task-index="${taskIndex}"][data-joint="end"]`);
   if (startJoint) {
     startJoint.style.left = `${(start / span) * 100}%`;
     startJoint.title = startTime;
@@ -6872,6 +6897,60 @@ function paintFreeGanttDrag() {
     endJoint.title = endTime;
     const label = endJoint.querySelector('.gantt-joint-time');
     if (label) label.textContent = endTime;
+  }
+}
+
+function paintGanttSwapTarget(taskIndex) {
+  ganttChart?.querySelectorAll('.gantt-segment--swap-target').forEach((el) => {
+    el.classList.remove('gantt-segment--swap-target');
+  });
+  if (taskIndex == null) return;
+  ganttChart?.querySelector(`.gantt-segment[data-task-index="${taskIndex}"]`)?.classList.add('gantt-segment--swap-target');
+}
+
+function paintGanttCreateGhost() {
+  const lane = ganttChart?.querySelector('.gantt-lane-fill');
+  if (!lane) return;
+  let ghost = lane.querySelector('.gantt-create-ghost');
+  const next = ganttDrag?.next;
+  if (!ganttDrag || ganttDrag.mode !== 'create' || !next) {
+    ghost?.remove();
+    return;
+  }
+  if (!ghost) {
+    ghost = document.createElement('div');
+    ghost.className = 'gantt-create-ghost';
+    lane.appendChild(ghost);
+  }
+  ghost.style.left = `${(next.start / ganttDrag.span) * 100}%`;
+  ghost.style.width = `${(next.dur / ganttDrag.span) * 100}%`;
+}
+
+function paintFreeGanttDrag() {
+  const drag = ganttDrag;
+  if (!drag?.free || !ganttChart || drag.mode === 'create') return;
+  const timeline = getGanttTimeline();
+  const span = timeline.span;
+  const placed = new Map((drag.placements || []).map((place) => [place.index, place]));
+  (drag.layout || []).forEach((item) => {
+    let place = placed.get(item.index);
+    if (!place && item.index === drag.taskIndex && drag.next) {
+      place = { start: drag.next.start, dur: drag.next.dur };
+    }
+    if (!place) place = { start: item.offset, dur: item.dur };
+    const segment = ganttChart.querySelector(`.gantt-segment[data-task-index="${item.index}"]`);
+    paintGanttSegmentAt(segment, place.start, place.dur, span, timeline);
+  });
+  if (drag.mode === 'move' && drag.next && drag.swapIndex == null) {
+    syncGanttTimeGuides(
+      drag.next.start,
+      drag.next.dur,
+      span,
+      formatClockMinutes(timelineClock(timeline, drag.next.start)),
+      formatClockMinutes(timelineClock(timeline, drag.next.start + drag.next.dur)),
+    );
+  } else {
+    clearGanttTimeGuides();
   }
 }
 
@@ -6914,20 +6993,90 @@ function paintGanttDrag() {
   });
 }
 
+function ganttSwapTargetAt(event, taskIndex) {
+  const hit = document.elementFromPoint(event.clientX, event.clientY);
+  const segment = hit?.closest('.gantt-segment');
+  const joint = segment ? null : hit?.closest('.gantt-joint');
+  if (segment?.classList.contains('gantt-segment--naming')) return null;
+  const index = segment
+    ? Number(segment.dataset.taskIndex)
+    : (joint ? Number(joint.dataset.taskIndex) : NaN);
+  if (!Number.isFinite(index) || index === taskIndex) return null;
+  if (segment && !ganttChart?.contains(segment)) return null;
+  if (joint && !ganttChart?.contains(joint)) return null;
+  return index;
+}
+
+function resolveGanttResizeEnd(layout, taskIndex, desiredDur, span) {
+  const minDur = ganttSnapSize(span);
+  const ordered = layout.slice().sort((a, b) => a.offset - b.offset || a.index - b.index);
+  const selfPos = ordered.findIndex((item) => item.index === taskIndex);
+  if (selfPos < 0) return null;
+  const self = ordered[selfPos];
+  const dur = Math.max(minDur, Math.round(desiredDur));
+  let end = Math.min(span, self.offset + dur);
+  const following = ordered.slice(selfPos + 1);
+  if (!following.length) {
+    end = Math.max(self.offset + Math.min(minDur, Math.max(1, span - self.offset)), end);
+    return [{ index: self.index, start: self.offset, dur: Math.max(1, end - self.offset) }];
+  }
+  const next = following[0];
+  if (end <= next.offset) {
+    const room = Math.max(1, next.offset - self.offset);
+    const minEnd = self.offset + Math.min(minDur, room);
+    end = Math.max(minEnd, Math.min(end, next.offset));
+    return [{ index: self.index, start: self.offset, dur: Math.max(1, end - self.offset) }];
+  }
+  const last = following[following.length - 1];
+  const slack = Math.max(0, span - (last.offset + last.dur));
+  const overlap = end - next.offset;
+  const push = Math.min(overlap, slack);
+  const shrink = Math.min(Math.max(0, overlap - push), Math.max(0, next.dur - minDur));
+  const placements = [
+    { index: self.index, start: self.offset, dur: Math.max(1, next.offset + push + shrink - self.offset) },
+    { index: next.index, start: next.offset + push + shrink, dur: Math.max(1, next.dur - shrink) },
+  ];
+  following.slice(1).forEach((item) => {
+    placements.push({
+      index: item.index,
+      start: item.offset + push,
+      dur: item.dur,
+    });
+  });
+  return placements;
+}
+
 function onFreeGanttPointerMove(e) {
   const drag = ganttDrag;
   const dxMin = ((e.clientX - drag.startX) / drag.trackWidth) * drag.span;
   const snap = ganttSnapSize(drag.span);
   if (drag.mode === 'move') {
-    const start = placeFreeDayStart(drag.originStart + dxMin, drag.originDur, drag.intervals, drag.span);
-    if (start == null) return;
-    drag.next = { start, dur: drag.originDur };
+    const swapIndex = ganttSwapTargetAt(e, drag.taskIndex);
+    drag.swapIndex = swapIndex;
+    paintGanttSwapTarget(swapIndex);
+    drag.placements = null;
+    if (swapIndex != null) {
+      drag.next = { start: drag.originStart, dur: drag.originDur };
+    } else {
+      const start = placeFreeDayStart(drag.originStart + dxMin, drag.originDur, drag.intervals, drag.span);
+      drag.next = start == null
+        ? { start: drag.originStart, dur: drag.originDur }
+        : { start, dur: drag.originDur };
+    }
   } else if (drag.mode === 'resize-end') {
-    const room = freeDayRoom(drag.originStart, drag.originDur, drag.intervals, drag.span, 'end');
+    drag.swapIndex = null;
+    paintGanttSwapTarget(null);
     let dur = Math.round((drag.originDur + dxMin) / snap) * snap;
-    dur = Math.max(room.minDur, Math.min(dur, room.maxDur));
-    drag.next = { start: drag.originStart, dur };
+    dur = Math.max(snap, dur);
+    drag.placements = resolveGanttResizeEnd(drag.layout, drag.taskIndex, dur, drag.span);
+    const self = drag.placements?.find((item) => item.index === drag.taskIndex);
+    drag.next = self
+      ? { start: self.start, dur: self.dur }
+      : { start: drag.originStart, dur: drag.originDur };
   } else {
+    drag.swapIndex = null;
+    drag.placements = null;
+    paintGanttSwapTarget(null);
     const room = freeDayRoom(drag.originStart, drag.originDur, drag.intervals, drag.span, 'start');
     let start = Math.round((drag.originStart + dxMin) / snap) * snap;
     start = Math.max(room.minStart, Math.min(start, room.maxStart));
@@ -6938,6 +7087,10 @@ function onFreeGanttPointerMove(e) {
 
 function onGanttPointerMove(e) {
   if (!ganttDrag || e.pointerId !== ganttDrag.pointerId) return;
+  if (ganttDrag.mode === 'create') {
+    onGanttCreatePointerMove(e);
+    return;
+  }
   if (ganttDrag.free) {
     onFreeGanttPointerMove(e);
     return;
@@ -6967,6 +7120,10 @@ function endGanttDrag() {
   document.removeEventListener('pointermove', onGanttPointerMove);
   document.removeEventListener('pointerup', onGanttPointerUp);
   clearGanttTimeGuides();
+  ganttChart?.querySelector('.gantt-create-ghost')?.remove();
+  ganttChart?.querySelectorAll('.gantt-segment--swap-target').forEach((el) => {
+    el.classList.remove('gantt-segment--swap-target');
+  });
   ganttDrag = null;
 }
 
@@ -6982,6 +7139,44 @@ function commitFreeGanttDrag(drag) {
   return true;
 }
 
+function ganttPlacementsChanged(drag) {
+  if (!drag.placements || !drag.layout) return false;
+  return drag.placements.some((place) => {
+    const origin = drag.layout.find((item) => item.index === place.index);
+    return !origin || origin.offset !== place.start || origin.dur !== place.dur;
+  });
+}
+
+function commitGanttPlacements(placements) {
+  const timeline = getGanttTimeline();
+  let changed = false;
+  placements.forEach((place) => {
+    const entry = ganttEntryByIndex(place.index);
+    if (!entry) return;
+    const limitMs = place.dur * 60000;
+    const start = timelineClock(timeline, place.start);
+    if (entry.task.limitMs === limitMs && entry.task.windowStartMinutes === start) return;
+    entry.task.limitMs = limitMs;
+    entry.task.windowStartMinutes = start;
+    changed = true;
+  });
+  return changed;
+}
+
+function commitGanttSwap(drag) {
+  const a = ganttEntryByIndex(drag.taskIndex);
+  const b = ganttEntryByIndex(drag.swapIndex);
+  if (!a || !b || a.task === b.task) return false;
+  if (a.task.windowStartMinutes === b.task.windowStartMinutes && a.task.limitMs === b.task.limitMs) return false;
+  const start = a.task.windowStartMinutes;
+  const limit = a.task.limitMs;
+  a.task.windowStartMinutes = b.task.windowStartMinutes;
+  a.task.limitMs = b.task.limitMs;
+  b.task.windowStartMinutes = start;
+  b.task.limitMs = limit;
+  return true;
+}
+
 function onGanttPointerUp(e) {
   if (!ganttDrag || e.pointerId !== ganttDrag.pointerId) return;
   const drag = ganttDrag;
@@ -6990,20 +7185,25 @@ function onGanttPointerUp(e) {
   setTimeout(() => {
     ganttSuppressBackdropClick = false;
   }, 0);
-  const changed = drag.free
-    ? drag.next
-      && (drag.next.start !== drag.originStart || drag.next.dur !== drag.originDur)
-      && commitFreeGanttDrag(drag)
-    : drag.durs
-      && drag.durs.some((dur, index) => dur !== drag.originDurs[index])
-      && commitGanttDurations(drag.durs);
-  if (!changed) {
-    renderGanttChart();
+  if (drag.mode === 'create') {
+    const snap = ganttSnapSize(drag.span);
+    if (drag.next && drag.next.dur >= snap) openGanttCreateDraft(drag.next);
+    else renderGanttChart();
     return;
   }
-  persist();
-  renderGanttChart();
-  renderEditView();
+  let changed = false;
+  if (drag.swapIndex != null) changed = commitGanttSwap(drag);
+  else if (drag.placements) changed = ganttPlacementsChanged(drag) && commitGanttPlacements(drag.placements);
+  else if (drag.free) {
+    changed = !!(drag.next
+      && (drag.next.start !== drag.originStart || drag.next.dur !== drag.originDur)
+      && commitFreeGanttDrag(drag));
+  } else {
+    changed = !!(drag.durs
+      && drag.durs.some((dur, index) => dur !== drag.originDurs[index])
+      && commitGanttDurations(drag.durs));
+  }
+  finishGanttEdit(changed);
 }
 
 function onFreeGanttPointerDown(e) {
@@ -7027,19 +7227,175 @@ function onFreeGanttPointerDown(e) {
     originStart: item.offset,
     originDur: item.dur,
     intervals: freeDayIntervals(layout, taskIndex),
+    layout: layout.map((entry) => ({ index: entry.index, offset: entry.offset, dur: entry.dur })),
     span: timeline.span,
     pointerId: e.pointerId,
     startX: e.clientX,
     trackWidth: Math.max(1, rect.width),
     next: { start: item.offset, dur: item.dur },
+    placements: null,
+    swapIndex: null,
   };
   if (!joint) paintFreeGanttDrag();
   document.addEventListener('pointermove', onGanttPointerMove);
   document.addEventListener('pointerup', onGanttPointerUp);
 }
 
+function laneMinuteFromClientX(clientX, rect, span) {
+  const raw = ((clientX - rect.left) / Math.max(1, rect.width)) * span;
+  return Math.max(0, Math.min(span, raw));
+}
+
+function onGanttCreatePointerDown(e) {
+  const lane = ganttChart?.querySelector('.gantt-lane-fill');
+  if (!lane) return;
+  const rect = lane.getBoundingClientRect();
+  const timeline = getGanttTimeline();
+  const span = timeline.span;
+  const snap = ganttSnapSize(span);
+  const raw = laneMinuteFromClientX(e.clientX, rect, span);
+  const layout = getGanttLayout();
+  const gap = freeDayGaps(layout.map((item) => [item.offset, item.offset + item.dur]), span)
+    .find(([start, end]) => raw >= start && raw < end);
+  if (!gap || gap[1] - gap[0] < snap) return;
+  e.preventDefault();
+  let origin = Math.round(raw / snap) * snap;
+  origin = Math.max(gap[0], Math.min(origin, Math.max(gap[0], gap[1] - snap)));
+  ganttDrag = {
+    free: true,
+    mode: 'create',
+    originStart: origin,
+    gapStart: gap[0],
+    gapEnd: gap[1],
+    span,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    trackWidth: Math.max(1, rect.width),
+    next: null,
+  };
+  document.addEventListener('pointermove', onGanttPointerMove);
+  document.addEventListener('pointerup', onGanttPointerUp);
+}
+
+function onGanttCreatePointerMove(e) {
+  const drag = ganttDrag;
+  const lane = ganttChart?.querySelector('.gantt-lane-fill');
+  if (!drag || !lane) return;
+  const rect = lane.getBoundingClientRect();
+  const snap = ganttSnapSize(drag.span);
+  let pointer = Math.round(laneMinuteFromClientX(e.clientX, rect, drag.span) / snap) * snap;
+  pointer = Math.max(drag.gapStart, Math.min(drag.gapEnd, pointer));
+  const forward = pointer >= drag.originStart;
+  let start = Math.min(drag.originStart, pointer);
+  let end = Math.max(drag.originStart, pointer);
+  let dur = Math.floor((end - start) / snap) * snap;
+  if (forward) end = start + dur;
+  else start = end - dur;
+  if (start < drag.gapStart) {
+    start = drag.gapStart;
+    dur = Math.floor((end - start) / snap) * snap;
+  }
+  if (start + dur > drag.gapEnd) dur = Math.floor((drag.gapEnd - start) / snap) * snap;
+  drag.next = dur >= snap ? { start, dur } : null;
+  paintGanttCreateGhost();
+}
+
+function ganttCreateDraftMarkup(span) {
+  if (!ganttCreateDraft || !span) return '';
+  const { start, dur } = ganttCreateDraft;
+  return `
+    <div class="gantt-segment gantt-segment--naming gantt-segment--cap-left gantt-segment--cap-right" style="left:${(start / span) * 100}%;width:${(dur / span) * 100}%;">
+      <input class="gantt-create-input" type="text" maxlength="120" aria-label="Task name" placeholder="Task name" />
+    </div>
+  `;
+}
+
+function cancelGanttCreateDraft() {
+  if (!ganttCreateDraft) return;
+  ganttCreateDraft = null;
+  renderGanttChart();
+}
+
+function insertGanttCreatedTask(task) {
+  if (!ganttTarget) return;
+  if (ganttTarget.kind === 'planned') {
+    const session = getPlannedSession(ganttTarget.sessionId);
+    if (!session) return;
+    const normalized = normalizeBraindumpTask(task);
+    const at = session.tasks.findIndex((item) => (
+      item.windowStartMinutes != null
+      && normalized.windowStartMinutes != null
+      && item.windowStartMinutes > normalized.windowStartMinutes
+    ));
+    if (at < 0) session.tasks.push(normalized);
+    else session.tasks.splice(at, 0, normalized);
+    return;
+  }
+  const sourceMeta = getSourceMetaFromSession(getGanttSession());
+  const sessionTask = toSessionTaskFromBraindump(task, sourceMeta);
+  const sessionId = ganttTarget.sessionId;
+  let at = state.sessionTasks.length;
+  state.sessionTasks.forEach((item, index) => {
+    if (item.sourceSessionId === sessionId && !item.freeTime) at = index + 1;
+  });
+  state.sessionTasks.splice(at, 0, sessionTask);
+}
+
+function commitGanttCreateDraft(name) {
+  const draft = ganttCreateDraft;
+  const text = (name || '').trim();
+  ganttCreateDraft = null;
+  if (!draft || !text || !ganttTarget) {
+    renderGanttChart();
+    return;
+  }
+  const timeline = getGanttTimeline();
+  insertGanttCreatedTask({
+    text,
+    limitMs: draft.dur * 60000,
+    windowStartMinutes: timelineClock(timeline, draft.start),
+    createdAt: Date.now(),
+  });
+  assignGanttColors(getGanttEntries().map((item) => item.task).filter((task) => taskOffsetOnTimeline(task, timeline) != null));
+  finishGanttEdit(true);
+}
+
+function bindGanttCreateInput() {
+  const input = ganttChart?.querySelector('.gantt-create-input');
+  if (!input) return;
+  input.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitGanttCreateDraft(input.value);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelGanttCreateDraft();
+    }
+  });
+  input.addEventListener('blur', () => {
+    if (!ganttCreateDraft) return;
+    const text = input.value.trim();
+    if (!text) cancelGanttCreateDraft();
+    else commitGanttCreateDraft(text);
+  });
+  input.focus();
+}
+
+function openGanttCreateDraft(span) {
+  ganttCreateDraft = { start: span.start, dur: span.dur };
+  renderGanttChart();
+}
+
 function onGanttPointerDown(e) {
   if (e.button !== 0) return;
+  if (ganttCreateDraft || e.target.closest('.gantt-create-input, .gantt-segment--naming')) return;
+  const joint = e.target.closest('.gantt-joint');
+  const segment = joint ? null : e.target.closest('.gantt-segment');
+  if (!joint && !segment && e.target.closest('.gantt-lane-fill')) {
+    onGanttCreatePointerDown(e);
+    return;
+  }
   onFreeGanttPointerDown(e);
 }
 
@@ -7089,7 +7445,7 @@ function setGanttTaskColor(colorId) {
 
 function onGanttContextMenu(e) {
   const segment = e.target.closest('.gantt-segment');
-  if (!segment) return;
+  if (!segment || segment.classList.contains('gantt-segment--naming')) return;
   e.preventDefault();
   e.stopPropagation();
   showGanttColorMenu(Number(segment.dataset.taskIndex), e.clientX, e.clientY);
@@ -17149,6 +17505,10 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     if (!ganttModal.classList.contains('hidden')) {
+      if (ganttCreateDraft) {
+        cancelGanttCreateDraft();
+        return;
+      }
       if (!ganttColorMenu.classList.contains('hidden')) {
         hideGanttColorMenu();
         return;

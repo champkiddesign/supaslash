@@ -1,4 +1,33 @@
 const RELEASES = {
+  '1.0.22': {
+    releasedAt: '2026-12-05',
+    slides: [
+      {
+        title: 'The sprint bar got out of the way',
+        description: 'Names sit inside the bar now, and the type flips as the orange fill passes under it. Same sprint. Less space. Always readable.',
+      },
+      {
+        title: 'A schedule that always makes room',
+        description: 'New tasks land after the last one on the day. When the window is full, every block shrinks together and the new task still gets in.',
+      },
+      {
+        title: 'Draw the task',
+        description: 'Drag any empty stretch in the Scheduler. It snaps to five minutes. Then type the name, right there on the block.',
+      },
+      {
+        title: 'Swap it, or push the day',
+        description: 'Drop a task on another and they trade time slots. Stretch into the next one and the rest of the day slides later, right down to a five-minute neighbor.',
+      },
+      {
+        title: 'A sharper Scheduler',
+        description: 'A cleaner lane, a quieter axis, tighter handles, and chips that finally look like they belong. Same colors. A lot more polish.',
+      },
+      {
+        title: 'Bug fixes and under the hood improvements',
+        description: 'The full-schedule alert is gone, placement stays in order, and smaller fixes landed across the sprint bar and the Scheduler.',
+      },
+    ],
+  },
   '1.0.21': {
     releasedAt: '2026-12-04',
     slides: [

@@ -50,7 +50,7 @@ const CELEBRATION_DURATION_MS = 3500;
 
 const FOCUS_WIDTH_MARGIN = 40;
 const FOCUS_BAR_HEIGHT = 56;
-const DESIGN_SPRINT_BAR_HEIGHT = 30;
+const DESIGN_SPRINT_BAR_HEIGHT = 18;
 const SPRINT_ACCELERATOR_IDS = ['scheduler', 'menu', 'pause', 'taskPrev', 'taskNext', 'fullscreen', 'dashboard', 'complete'];
 const DEFAULT_SPRINT_ACCELERATORS = {
   scheduler: 'Control+Alt+S',
