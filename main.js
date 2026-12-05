@@ -51,8 +51,27 @@ const CELEBRATION_DURATION_MS = 3500;
 const FOCUS_WIDTH_MARGIN = 40;
 const FOCUS_BAR_HEIGHT = 56;
 const DESIGN_SPRINT_BAR_HEIGHT = 30;
-const DESIGN_SPRINT_SHORTCUT = 'Control+Alt+S';
-const DESIGN_SPRINT_FULLSCREEN_SHORTCUT = 'Control+Alt+F';
+const SPRINT_ACCELERATOR_IDS = ['scheduler', 'menu', 'pause', 'taskPrev', 'taskNext', 'fullscreen', 'dashboard', 'complete'];
+const DEFAULT_SPRINT_ACCELERATORS = {
+  scheduler: 'Control+Alt+S',
+  menu: 'Control+Alt+M',
+  pause: 'Control+Alt+P',
+  taskPrev: 'Control+Alt+Left',
+  taskNext: 'Control+Alt+Right',
+  fullscreen: 'Control+Alt+F',
+  dashboard: 'Control+Alt+D',
+  complete: 'Control+Alt+C',
+};
+const SPRINT_KEY_SHORTCUTS = [
+  { id: 'scheduler', channel: 'design-sprint-scheduler-shortcut' },
+  { id: 'menu', channel: 'design-sprint-shortcut' },
+  { id: 'pause', channel: 'design-sprint-pause-shortcut' },
+  { id: 'taskPrev', channel: 'design-sprint-task-shortcut', direction: -1 },
+  { id: 'taskNext', channel: 'design-sprint-task-shortcut', direction: 1 },
+  { id: 'dashboard', channel: 'design-sprint-dashboard-shortcut' },
+  { id: 'complete', channel: 'design-sprint-complete-shortcut' },
+];
+const sprintAccelerators = { ...DEFAULT_SPRINT_ACCELERATORS };
 const FOCUS_DRAWER_GAP = 6;
 const FOCUS_DRAWER_BRIDGE = 14;
 const FOCUS_DRAWER_SLOT = 180 + 16 + 6 + 8 + 44;
@@ -89,7 +108,12 @@ let designSprintShortcutWanted = false;
 let focusFullscreenShortcutWanted = false;
 let timerHideShortcutWanted = false;
 let registeredShortcutOwner = null;
+let registeredHideAccelerator = '';
+let registeredSprintShortcuts = new Set();
+let registeredSprintSignature = '';
 let designSprintFullscreenShortcutRegistered = false;
+let registeredFullscreenAccelerator = '';
+let sprintShortcutsSuspended = false;
 let suppressFocusMoveEvent = false;
 
 const dataStore = createDataStore(app);
@@ -110,7 +134,7 @@ function getMainDisplay() {
 }
 
 function restoreSprintApproachGlowLayer({ force = false } = {}) {
-  if (overlayMode !== 'approach' || !isLiveWindow(overlayWindow)) return;
+  if ((overlayMode !== 'approach' && overlayMode !== 'pause') || !isLiveWindow(overlayWindow)) return;
   const overlay = overlayWindow;
   const bounds = getMainDisplay().bounds;
   const current = overlay.getBounds();
@@ -134,7 +158,7 @@ function applyMainWindowStacking() {
     mainWindow.setAlwaysOnTop(false);
     return;
   }
-  if (overlayMode === 'approach') {
+  if (overlayMode === 'approach' || overlayMode === 'pause') {
     restoreSprintApproachGlowLayer();
     return;
   }
@@ -198,7 +222,7 @@ function createOverlayWindow() {
 
 function presentOverlayWindow(overlay) {
   if (overlay.isDestroyed()) return;
-  if (overlayMode === 'approach') {
+  if (overlayMode === 'approach' || overlayMode === 'pause') {
     restoreSprintApproachGlowLayer();
     return;
   }
@@ -266,7 +290,7 @@ function updateSprintApproachGlow(payload) {
     hideSprintApproachGlow();
     return;
   }
-  if (overlayMode === 'expired' || overlayMode === 'celebration') return;
+  if (overlayMode === 'expired' || overlayMode === 'celebration' || overlayMode === 'pause') return;
 
   const overlay = createOverlayWindow();
   overlayMode = 'approach';
@@ -275,6 +299,35 @@ function updateSprintApproachGlow(payload) {
     overlay.webContents.send('overlay-approach-show', { opacity, tone });
     // Re-assert after every update. A later bar resize used to leave the
     // window "visible" but ordered off screen, so the fade never continued.
+    restoreSprintApproachGlowLayer();
+  });
+}
+
+function hideSprintPauseBorder({ restoreMainWindow = true } = {}) {
+  if (overlayMode !== 'pause') return;
+  overlayMode = 'none';
+  if (isLiveWindow(overlayWindow)) {
+    overlayWindow.webContents.send('overlay-pause-hide');
+    overlayWindow.hide();
+  }
+  if (restoreMainWindow && isLiveWindow(mainWindow) && isFloatingMode(currentWindowMode)) {
+    applyMainWindowStacking();
+  }
+}
+
+function updateSprintPauseBorder(visible) {
+  if (!visible) {
+    hideSprintPauseBorder();
+    return;
+  }
+  if (overlayMode === 'expired' || overlayMode === 'celebration') return;
+  if (overlayMode === 'approach') hideSprintApproachGlow({ restoreMainWindow: false });
+
+  const overlay = createOverlayWindow();
+  overlayMode = 'pause';
+  runWhenOverlayReady(overlay, () => {
+    if (overlay.isDestroyed() || overlayMode !== 'pause') return;
+    overlay.webContents.send('overlay-pause-show');
     restoreSprintApproachGlowLayer();
   });
 }
@@ -306,6 +359,7 @@ function hideAllOverlays({ restoreMainWindow = true } = {}) {
     if (mode === 'celebration') overlayWindow.webContents.send('celebration-stop');
     if (mode === 'expired') overlayWindow.webContents.send('overlay-expired-hide');
     if (mode === 'approach') overlayWindow.webContents.send('overlay-approach-hide');
+    if (mode === 'pause') overlayWindow.webContents.send('overlay-pause-hide');
     overlayWindow.hide();
   }
   if (restoreMainWindow && isLiveWindow(mainWindow) && isFloatingMode(currentWindowMode)) {
@@ -328,6 +382,9 @@ function showCelebrationOverlay() {
   }
   if (overlayMode === 'approach') {
     overlay.webContents.send('overlay-approach-hide');
+  }
+  if (overlayMode === 'pause') {
+    overlay.webContents.send('overlay-pause-hide');
   }
 
   overlayMode = 'celebration';
@@ -586,55 +643,228 @@ function focusMainWindowForDesignSprint() {
   mainWindow.focus();
 }
 
+function isSafeAccelerator(value) {
+  return typeof value === 'string'
+    && /^(?:(?:Command|Control|Alt|Shift|Option)\+){1,4}(?:[A-Z0-9]|Left|Right|Up|Down|Space|Enter|Escape|Tab|Backspace|Delete|F\d{1,2})$/.test(value);
+}
+
+const ARROW_ACCELERATOR_KEYS = new Set(['left', 'right', 'up', 'down']);
+let lastSprintTaskNavAt = 0;
+
+function inputAcceleratorKey(input) {
+  const codeMap = {
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    Space: 'space',
+    Escape: 'escape',
+    Enter: 'enter',
+    NumpadEnter: 'enter',
+    Backspace: 'backspace',
+    Delete: 'delete',
+    Tab: 'tab',
+  };
+  if (input.code && codeMap[input.code]) return codeMap[input.code];
+  const key = String(input.key || '').toLowerCase();
+  if (key === 'arrowleft') return 'left';
+  if (key === 'arrowright') return 'right';
+  if (key === 'arrowup') return 'up';
+  if (key === 'arrowdown') return 'down';
+  if (key === ' ') return 'space';
+  return key;
+}
+
+function acceleratorMatchesInput(accelerator, input) {
+  if (!accelerator || !input || input.type !== 'keyDown') return false;
+  const parts = accelerator.split('+');
+  const keyToken = parts.pop().toLowerCase();
+  const mods = new Set(parts.map((part) => part.toLowerCase()));
+  const needControl = mods.has('control') || mods.has('ctrl');
+  const needAlt = mods.has('alt') || mods.has('option');
+  const needShift = mods.has('shift');
+  const needMeta = mods.has('command') || mods.has('cmd') || mods.has('meta');
+  if (!!input.control !== needControl) return false;
+  if (!!input.alt !== needAlt) return false;
+  if (!!input.shift !== needShift) return false;
+  if (!!input.meta !== needMeta) return false;
+  return inputAcceleratorKey(input) === keyToken;
+}
+
+function isArrowAccelerator(accelerator) {
+  const key = String(accelerator || '').split('+').pop().toLowerCase();
+  return ARROW_ACCELERATOR_KEYS.has(key);
+}
+
+function sendDesignSprintTaskShortcut(direction) {
+  if (!isLiveWindow(mainWindow)) return;
+  const now = Date.now();
+  if (now - lastSprintTaskNavAt < 40) return;
+  lastSprintTaskNavAt = now;
+  mainWindow.webContents.send('design-sprint-task-shortcut', direction < 0 ? -1 : 1);
+}
+
+function dispatchSprintKeyShortcut(shortcut) {
+  if (!isLiveWindow(mainWindow)) return;
+  if (shortcut.direction) {
+    sendDesignSprintTaskShortcut(shortcut.direction);
+    focusMainWindowForDesignSprint();
+    return;
+  }
+  focusMainWindowForDesignSprint();
+  mainWindow.webContents.send(shortcut.channel);
+}
+
+function handleSprintArrowInput(event, input) {
+  if (!designSprintShortcutWanted || sprintShortcutsSuspended) return;
+  for (const shortcut of SPRINT_KEY_SHORTCUTS) {
+    const accelerator = sprintAccelerators[shortcut.id];
+    if (!isArrowAccelerator(accelerator) || !acceleratorMatchesInput(accelerator, input)) continue;
+    event.preventDefault();
+    dispatchSprintKeyShortcut(shortcut);
+    return;
+  }
+}
+
+function sanitizeSprintAccelerators(input) {
+  if (!input || typeof input !== 'object') return null;
+  const next = {};
+  const seen = new Set();
+  for (const id of SPRINT_ACCELERATOR_IDS) {
+    const value = input[id];
+    if (!isSafeAccelerator(value) || seen.has(value)) return null;
+    seen.add(value);
+    next[id] = value;
+  }
+  return next;
+}
+
+function unregisterFullscreenShortcut() {
+  if (!designSprintFullscreenShortcutRegistered) return;
+  globalShortcut.unregister(registeredFullscreenAccelerator);
+  designSprintFullscreenShortcutRegistered = false;
+  registeredFullscreenAccelerator = '';
+}
+
+function unregisterHideShortcut() {
+  if (!registeredShortcutOwner) return;
+  globalShortcut.unregister(registeredHideAccelerator);
+  registeredShortcutOwner = null;
+  registeredHideAccelerator = '';
+}
+
 function setFocusFullscreenShortcutEnabled(enabled) {
   focusFullscreenShortcutWanted = !!enabled;
   syncDesignSprintFullscreenShortcut();
 }
 
 function syncDesignSprintFullscreenShortcut() {
-  const shouldRegister = !!focusFullscreenShortcutWanted;
-  if (shouldRegister === designSprintFullscreenShortcutRegistered) return;
-  if (designSprintFullscreenShortcutRegistered) {
-    globalShortcut.unregister(DESIGN_SPRINT_FULLSCREEN_SHORTCUT);
-    designSprintFullscreenShortcutRegistered = false;
+  const accelerator = sprintAccelerators.fullscreen;
+  const shouldRegister = !!focusFullscreenShortcutWanted && !sprintShortcutsSuspended;
+  if (
+    shouldRegister
+    && designSprintFullscreenShortcutRegistered
+    && registeredFullscreenAccelerator === accelerator
+  ) {
+    return;
   }
+  unregisterFullscreenShortcut();
   if (!shouldRegister) return;
-  const registered = globalShortcut.register(DESIGN_SPRINT_FULLSCREEN_SHORTCUT, () => {
+  const registered = globalShortcut.register(accelerator, () => {
     if (!isLiveWindow(mainWindow)) return;
     mainWindow.webContents.send('design-sprint-fullscreen-shortcut');
     focusMainWindowForDesignSprint();
   });
   if (!registered) {
-    console.error('Failed to register shortcut', DESIGN_SPRINT_FULLSCREEN_SHORTCUT);
+    console.error('Failed to register shortcut', accelerator);
     return;
   }
   designSprintFullscreenShortcutRegistered = true;
+  registeredFullscreenAccelerator = accelerator;
+}
+
+function unregisterSprintShortcuts() {
+  registeredSprintShortcuts.forEach((accelerator) => {
+    globalShortcut.unregister(accelerator);
+  });
+  registeredSprintShortcuts.clear();
+  registeredSprintSignature = '';
 }
 
 function syncAppShortcut() {
   syncDesignSprintFullscreenShortcut();
-  const owner = designSprintShortcutWanted ? 'sprint' : timerHideShortcutWanted ? 'hide' : null;
-  if (owner === registeredShortcutOwner) return true;
-  if (registeredShortcutOwner) {
-    globalShortcut.unregister(DESIGN_SPRINT_SHORTCUT);
-    registeredShortcutOwner = null;
+  const fullscreenOk = !focusFullscreenShortcutWanted
+    || sprintShortcutsSuspended
+    || designSprintFullscreenShortcutRegistered;
+
+  if (sprintShortcutsSuspended) {
+    unregisterSprintShortcuts();
+    unregisterHideShortcut();
+    return fullscreenOk;
   }
-  if (!owner) return true;
-  const registered = globalShortcut.register(DESIGN_SPRINT_SHORTCUT, () => {
-    if (!isLiveWindow(mainWindow)) return;
-    if (registeredShortcutOwner === 'hide') {
-      mainWindow.webContents.send('focus-window-restore-request');
-      return;
+
+  if (designSprintShortcutWanted) {
+    unregisterHideShortcut();
+    const signature = SPRINT_KEY_SHORTCUTS.map((shortcut) => sprintAccelerators[shortcut.id]).join('|');
+    if (registeredSprintShortcuts.size === SPRINT_KEY_SHORTCUTS.length && registeredSprintSignature === signature) {
+      return fullscreenOk;
     }
-    focusMainWindowForDesignSprint();
-    mainWindow.webContents.send('design-sprint-shortcut');
+    unregisterSprintShortcuts();
+    let allRegistered = true;
+    SPRINT_KEY_SHORTCUTS.forEach((shortcut) => {
+      const accelerator = sprintAccelerators[shortcut.id];
+      const registered = globalShortcut.register(accelerator, () => {
+        dispatchSprintKeyShortcut(shortcut);
+      });
+      if (!registered) {
+        console.error('Failed to register shortcut', accelerator);
+        allRegistered = false;
+        return;
+      }
+      registeredSprintShortcuts.add(accelerator);
+    });
+    registeredSprintSignature = allRegistered ? signature : '';
+    return allRegistered && fullscreenOk;
+  }
+
+  unregisterSprintShortcuts();
+  const hideAccelerator = sprintAccelerators.scheduler;
+  const owner = timerHideShortcutWanted ? 'hide' : null;
+  if (owner === registeredShortcutOwner && registeredHideAccelerator === hideAccelerator) return fullscreenOk;
+  unregisterHideShortcut();
+  if (!owner) return fullscreenOk;
+  const registered = globalShortcut.register(hideAccelerator, () => {
+    if (!isLiveWindow(mainWindow)) return;
+    mainWindow.webContents.send('focus-window-restore-request');
   });
   if (!registered) {
-    console.error('Failed to register shortcut', DESIGN_SPRINT_SHORTCUT, owner);
+    console.error('Failed to register shortcut', hideAccelerator, owner);
     return false;
   }
   registeredShortcutOwner = owner;
-  return true;
+  registeredHideAccelerator = hideAccelerator;
+  return fullscreenOk;
+}
+
+function setSprintShortcutConfig(payload = {}) {
+  const previousAccelerators = { ...sprintAccelerators };
+  if (payload.accelerators) {
+    const sanitized = sanitizeSprintAccelerators(payload.accelerators);
+    if (!sanitized) return false;
+    Object.assign(sprintAccelerators, sanitized);
+  }
+  if (typeof payload.suspended === 'boolean') {
+    sprintShortcutsSuspended = payload.suspended;
+  }
+  registeredSprintSignature = '';
+  if (syncAppShortcut()) return true;
+  Object.assign(sprintAccelerators, previousAccelerators);
+  registeredSprintSignature = '';
+  unregisterSprintShortcuts();
+  unregisterFullscreenShortcut();
+  unregisterHideShortcut();
+  syncAppShortcut();
+  return false;
 }
 
 function setDesignSprintShortcutEnabled(enabled) {
@@ -651,6 +881,7 @@ function clearAppShortcuts() {
   designSprintShortcutWanted = false;
   focusFullscreenShortcutWanted = false;
   timerHideShortcutWanted = false;
+  sprintShortcutsSuspended = false;
   syncAppShortcut();
 }
 
@@ -1025,6 +1256,8 @@ function createWindow() {
     },
   });
 
+  mainWindow.webContents.on('before-input-event', handleSprintArrowInput);
+
   mainWindow.on('focus', () => {
     if (process.platform === 'darwin') {
       app.focus({ steal: true });
@@ -1214,6 +1447,10 @@ ipcMain.handle('set-timer-bar-hide-shortcut', (_event, enabled) => (
   setTimerHideShortcutEnabled(enabled)
 ));
 
+ipcMain.handle('set-sprint-shortcut-config', (_event, payload) => (
+  setSprintShortcutConfig(payload || {})
+));
+
 ipcMain.handle('hide-focus-window', () => {
   if (!isLiveWindow(mainWindow) || currentWindowMode !== 'focus') return false;
   focusWindowHiddenByUser = true;
@@ -1292,6 +1529,11 @@ ipcMain.handle('set-screen-overlay', (_event, visible) => {
 
 ipcMain.handle('set-sprint-approach-glow', (_event, payload) => {
   updateSprintApproachGlow(payload);
+  return true;
+});
+
+ipcMain.handle('set-sprint-pause-border', (_event, visible) => {
+  updateSprintPauseBorder(!!visible);
   return true;
 });
 

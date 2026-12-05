@@ -192,32 +192,6 @@
       </div>
     </div>
 
-    <div id="gantt-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-modal-title">
-      <div class="clear-session-modal-card gantt-modal-card">
-        <h3 id="gantt-modal-title" class="clear-session-modal-title">Scheduler</h3>
-        <div id="gantt-window" class="gantt-window">
-          <label class="gantt-window-field">
-            <span class="billable-field-label">Start</span>
-            <input id="gantt-window-start" type="text" class="session-window-input" placeholder="10:00 AM" autocomplete="off" />
-          </label>
-          <label class="gantt-window-field">
-            <span class="billable-field-label">End</span>
-            <input id="gantt-window-end" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
-          </label>
-          <button type="button" id="gantt-window-clear" class="gantt-window-clear">Clear</button>
-        </div>
-        <p id="gantt-window-fit" class="session-window-fit hidden"></p>
-        <p id="gantt-modal-range" class="gantt-modal-range hidden"></p>
-        <div id="gantt-chart" class="gantt-chart"></div>
-        <div id="gantt-unscheduled" class="gantt-unscheduled"></div>
-        <div class="clear-session-modal-actions">
-          <button id="gantt-done-btn" class="clear-session-modal-btn" type="button">Done</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="gantt-color-menu" class="gantt-color-menu hidden" role="menu" aria-label="Task color"></div>
-
     <div id="quick-start-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="quick-start-modal-title">
       <div class="clear-session-modal-card quick-start-modal-card">
         <div class="quick-start-modal-heading">
@@ -233,7 +207,7 @@
               <line x1="12" y1="16" x2="12" y2="12"/>
               <line x1="12" y1="8" x2="12.01" y2="8"/>
             </svg>
-            <span class="quick-start-info-tooltip" role="tooltip">
+            <span class="quick-start-info-tooltip" id="quick-start-shortcut-hint" role="tooltip">
               Press <kbd class="shortcut-key">Enter</kbd> to add the next task.
               Press <kbd class="shortcut-key">⇧ Enter</kbd> to start your session.
             </span>
@@ -297,7 +271,8 @@
     <div id="shortcuts-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
       <div class="clear-session-modal-card shortcuts-modal-card">
         <h3 id="shortcuts-modal-title" class="clear-session-modal-title">Keyboard shortcuts</h3>
-        <dl class="shortcuts-list">
+        <p class="shortcuts-modal-hint">Click a shortcut, then press the keys you want.</p>
+        <dl id="shortcuts-list" class="shortcuts-list">
           <div class="shortcuts-row">
             <dt>Create new session</dt>
             <dd><kbd class="shortcut-key">⌘ N</kbd></dd>
@@ -370,8 +345,41 @@
             <dt>Reorder tasks</dt>
             <dd><kbd class="shortcut-key">Drag</kbd></dd>
           </div>
+          <div class="shortcuts-row">
+            <dt>Sprint menu</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ M</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Scheduler</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ S</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Fullscreen</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ F</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Pause or play</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ P</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Previous unfinished task</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ ←</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Next unfinished task</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ →</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Go to dashboard</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ D</kbd></dd>
+          </div>
+          <div class="shortcuts-row">
+            <dt>Complete current task</dt>
+            <dd><kbd class="shortcut-key">⌃ ⌥ C</kbd></dd>
+          </div>
         </dl>
         <div class="shortcuts-modal-actions">
+          <button id="shortcuts-reset-btn" class="clear-session-modal-btn" type="button">Reset to defaults</button>
           <button id="shortcuts-close-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Close</button>
         </div>
       </div>
@@ -432,10 +440,36 @@
     </div>
   </div>
 
+  <div id="gantt-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-modal-title">
+    <div class="clear-session-modal-card gantt-modal-card">
+      <h3 id="gantt-modal-title" class="clear-session-modal-title">Scheduler</h3>
+      <div id="gantt-window" class="gantt-window">
+        <label class="gantt-window-field">
+          <span class="billable-field-label">Start</span>
+          <input id="gantt-window-start" type="text" class="session-window-input" placeholder="10:00 AM" autocomplete="off" />
+        </label>
+        <label class="gantt-window-field">
+          <span class="billable-field-label">End</span>
+          <input id="gantt-window-end" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
+        </label>
+        <button type="button" id="gantt-window-clear" class="gantt-window-clear">Clear</button>
+      </div>
+      <p id="gantt-window-fit" class="session-window-fit hidden"></p>
+      <p id="gantt-modal-range" class="gantt-modal-range hidden"></p>
+      <div id="gantt-chart" class="gantt-chart"></div>
+      <div id="gantt-unscheduled" class="gantt-unscheduled"></div>
+      <div class="clear-session-modal-actions">
+        <button id="gantt-done-btn" class="clear-session-modal-btn" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gantt-color-menu" class="gantt-color-menu hidden" role="menu" aria-label="Task color"></div>
+
   <!-- Focus Mode -->
   <div id="focus-view" class="view hidden">
     <div id="timer-hide-toast" class="timer-hide-toast hidden" role="status" aria-live="polite">
-      <p class="timer-hide-toast-message">Timebar hidden for 5m. Press Control–Option–S to show again.</p>
+      <p id="timer-hide-toast-message" class="timer-hide-toast-message">Timebar hidden for 5m. Press Control–Option–S to show again.</p>
     </div>
     <div class="focus-stack" id="focus-stack">
       <div class="timer-bar" id="timer-bar">
@@ -516,6 +550,12 @@
               <path d="M8 5v14l11-7z"/>
             </svg>
           </button>
+          <button id="restart-task-btn" class="icon-btn icon-restart" type="button" title="Restart task" aria-label="Restart task">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
           <button id="skip-btn" class="icon-btn icon-skip" type="button" title="Skip task" aria-label="Skip task">
             <img src="skip-next.png" width="14" height="14" alt="" aria-hidden="true" class="skip-icon" />
           </button>
@@ -530,6 +570,7 @@
       <div id="expired-actions" class="expired-actions hidden">
         <button id="expired-complete-btn" class="expired-btn expired-btn-accent" type="button">Complete</button>
         <button id="extend-btn" class="expired-btn" type="button">Extend</button>
+        <button id="expired-restart-btn" class="expired-btn" type="button">Restart</button>
       </div>
       <div id="extend-panel" class="extend-panel hidden">
         <span class="extend-label">How long?</span>
@@ -556,7 +597,7 @@
         role="menu"
         aria-label="Task actions"
       >
-      <button id="design-sprint-pause-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Pause" title="Pause">
+      <button id="design-sprint-pause-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Pause" title="Pause (Control–Option–P)" aria-keyshortcuts="Control+Alt+P">
         <svg class="pause-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <rect x="6" y="4" width="4" height="16" rx="1"/>
           <rect x="14" y="4" width="4" height="16" rx="1"/>
@@ -565,7 +606,13 @@
           <path d="M8 5v14l11-7z"/>
         </svg>
       </button>
-      <button id="design-sprint-complete-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Complete" title="Complete">
+      <button id="design-sprint-restart-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Restart task" title="Restart task">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+          <path d="M3 3v5h5"/>
+        </svg>
+      </button>
+      <button id="design-sprint-complete-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Complete" title="Complete (Control–Option–C)" aria-keyshortcuts="Control+Alt+C">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20 6 9 17l-5-5"/>
         </svg>
@@ -574,6 +621,12 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 20h9"/>
           <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>
+        </svg>
+      </button>
+      <button id="design-sprint-scheduler-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon hidden" type="button" role="menuitem" aria-label="Scheduler" title="Scheduler (Control–Option–S)" aria-keyshortcuts="Control+Alt+S">
+        <svg class="session-gantt-icon" viewBox="0 0 22 8" aria-hidden="true">
+          <path fill="currentColor" d="M4 0H10V8H4A4 4 0 0 1 4 0Z"/>
+          <path fill="currentColor" opacity="0.45" d="M12 0H18A4 4 0 0 1 18 8H12Z"/>
         </svg>
       </button>
       <button id="design-sprint-extend-btn" class="design-sprint-task-menu-item" type="button" role="menuitem">Extend</button>
@@ -587,7 +640,10 @@
           <polyline points="6 9 12 15 18 9"/>
         </svg>
       </button>
-      <button id="design-sprint-dashboard-btn" class="design-sprint-task-menu-item" type="button" role="menuitem">Dashboard</button>
+      <button id="design-sprint-dashboard-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" title="Dashboard (Control–Option–D)" aria-keyshortcuts="Control+Alt+D">
+        <span class="design-sprint-task-menu-label">Dashboard</span>
+        <span class="design-sprint-task-menu-shortcut">⌃⌥D</span>
+      </button>
       <div id="design-sprint-edge-panel" class="design-sprint-edge-panel hidden" role="group" aria-label="Bar orientation">
         <div class="design-sprint-edge-arrows">
           <button type="button" class="design-sprint-edge-option" data-design-sprint-edge="top" role="radio" aria-checked="false" aria-label="Top" title="Top">
@@ -845,13 +901,24 @@
   <div id="design-sprint-shortcut-modal" class="clear-session-modal app-alert-modal hidden" role="dialog" aria-modal="true" aria-labelledby="design-sprint-shortcut-title">
     <div class="clear-session-modal-card">
       <h3 id="design-sprint-shortcut-title" class="clear-session-modal-title">Welcome to Sprint Mode!</h3>
-      <p class="design-sprint-wrap-up-message design-sprint-shortcut-message">Your race against time rests at the bottom of your screen. To exit this mode, press Control–Option–S.</p>
+      <p id="design-sprint-shortcut-message" class="design-sprint-wrap-up-message design-sprint-shortcut-message">Your race against time rests at the bottom of your screen. Control–Option–M opens the menu. Control–Option–S opens the scheduler. Control–Option–P pauses.</p>
       <label class="design-sprint-shortcut-dismiss" for="design-sprint-shortcut-dismiss">
         <input id="design-sprint-shortcut-dismiss" type="checkbox" />
         <span>Don't show this again</span>
       </label>
       <div class="clear-session-modal-actions">
         <button id="design-sprint-shortcut-ok-btn" class="clear-session-modal-btn" type="button">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="design-sprint-early-finish-modal" class="clear-session-modal app-alert-modal hidden" role="dialog" aria-modal="true" aria-labelledby="design-sprint-early-finish-title">
+    <div class="clear-session-modal-card">
+      <h3 id="design-sprint-early-finish-title" class="clear-session-modal-title">Finished early</h3>
+      <p id="design-sprint-early-finish-message" class="design-sprint-wrap-up-message"></p>
+      <div class="clear-session-modal-actions">
+        <button id="design-sprint-early-finish-next-btn" class="clear-session-modal-btn" type="button">Start the next task</button>
+        <button id="design-sprint-early-finish-free-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Use the rest as Free Time</button>
       </div>
     </div>
   </div>

@@ -1,5 +1,6 @@
 const edgeGlow = document.querySelector('.edge-glow');
 const approachGlow = document.querySelector('.approach-glow');
+const pauseBorder = document.querySelector('.pause-border');
 const celebrationLayer = document.getElementById('celebration-layer');
 
 const CELEBRATION_EMOJIS = ['🎉', '🎊', '✨', '🙌', '🥳', '⭐', '💪', '🔥'];
@@ -32,6 +33,19 @@ function launchCelebration() {
   }
 }
 
+function hidePauseBorder() {
+  if (!pauseBorder) return;
+  pauseBorder.classList.remove('is-on');
+  pauseBorder.setAttribute('aria-hidden', 'true');
+}
+
+function showPauseBorder() {
+  if (!pauseBorder) return;
+  hideApproachGlow();
+  pauseBorder.classList.add('is-on');
+  pauseBorder.setAttribute('aria-hidden', 'false');
+}
+
 function hideApproachGlow() {
   if (!approachGlow) return;
   approachGlow.classList.remove('is-on', 'is-break');
@@ -52,6 +66,7 @@ function showApproachGlow({ opacity, tone } = {}) {
 
 window.screenOverlay.onExpiredShow(() => {
   hideApproachGlow();
+  hidePauseBorder();
   edgeGlow.classList.add('is-visible');
   clearCelebration();
 });
@@ -68,8 +83,17 @@ window.screenOverlay.onApproachHide(() => {
   hideApproachGlow();
 });
 
+window.screenOverlay.onPauseShow(() => {
+  showPauseBorder();
+});
+
+window.screenOverlay.onPauseHide(() => {
+  hidePauseBorder();
+});
+
 window.screenOverlay.onCelebrationStart(() => {
   hideApproachGlow();
+  hidePauseBorder();
   edgeGlow.classList.remove('is-visible');
   launchCelebration();
 });

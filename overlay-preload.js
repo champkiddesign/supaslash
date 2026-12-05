@@ -19,4 +19,10 @@ contextBridge.exposeInMainWorld('screenOverlay', {
   onApproachHide: (callback) => {
     ipcRenderer.on('overlay-approach-hide', () => callback());
   },
+  onPauseShow: (callback) => {
+    ipcRenderer.on('overlay-pause-show', () => callback());
+  },
+  onPauseHide: (callback) => {
+    ipcRenderer.on('overlay-pause-hide', () => callback());
+  },
 });

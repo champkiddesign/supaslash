@@ -1,4 +1,25 @@
 const RELEASES = {
+  '1.0.21': {
+    releasedAt: '2026-12-04',
+    slides: [
+      {
+        title: 'Updated Shortcuts!',
+        description: 'More control, and shortcuts that fit the way you work. Open Keyboard shortcuts from the menu, click a combo, and press the keys you want. New in Sprint: Control–Option–M opens the menu, S the Scheduler, P pauses, C completes, Left and Right move between unfinished tasks, and D jumps to the dashboard.',
+      },
+      {
+        title: 'Try out the new Scheduler!',
+        description: 'It landed in Labs last time. Now it is ready for a real day. Open it over a sprint with Control–Option–S, drag tasks into place, and pull either end to change the length. Finish early and choose: start the next task, or keep the gap as Free Time.',
+      },
+      {
+        title: 'Full Screen Mode got an upgrade!',
+        description: 'Control–Option–F still fills the screen. Now you pick what is on it. Turn the timer, the big timer, Session Left, the clock, the Pomodoro, and Percentage Worked on or off until the view is yours.',
+      },
+      {
+        title: 'Bug fixes and under the hood improvements',
+        description: 'Sprint shortcuts stick more reliably, a paused sprint shows an orange border, and smaller fixes landed across focus mode and the dashboard.',
+      },
+    ],
+  },
   '1.0.20': {
     releasedAt: '2026-11-28',
     slides: [

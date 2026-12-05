@@ -167,6 +167,8 @@ const tutorialTooltipBody = document.getElementById('tutorial-tooltip-body');
 const tutorialDoneBtn = document.getElementById('tutorial-done-btn');
 const shortcutsModal = document.getElementById('shortcuts-modal');
 const shortcutsCloseBtn = document.getElementById('shortcuts-close-btn');
+const shortcutsResetBtn = document.getElementById('shortcuts-reset-btn');
+const shortcutsList = document.getElementById('shortcuts-list');
 const dataModal = document.getElementById('data-modal');
 const dataModalStatus = document.getElementById('data-modal-status');
 const dataBackupNowBtn = document.getElementById('data-backup-now-btn');
@@ -224,10 +226,12 @@ const designSprintWrapUpToast = document.getElementById('design-sprint-wrap-up-t
 const designSprintTrack = document.getElementById('design-sprint-track');
 const designSprintTaskMenu = document.getElementById('design-sprint-task-menu');
 const designSprintPauseBtn = document.getElementById('design-sprint-pause-btn');
+const designSprintRestartBtn = document.getElementById('design-sprint-restart-btn');
 const designSprintCompleteBtn = document.getElementById('design-sprint-complete-btn');
 const designSprintExtendBtn = document.getElementById('design-sprint-extend-btn');
 const designSprintSkipBtn = document.getElementById('design-sprint-skip-btn');
 const designSprintEditBtn = document.getElementById('design-sprint-edit-btn');
+const designSprintSchedulerBtn = document.getElementById('design-sprint-scheduler-btn');
 const designSprintFullscreenBtn = document.getElementById('design-sprint-fullscreen-btn');
 const designSprintEdgeBtn = document.getElementById('design-sprint-edge-btn');
 const designSprintEdgePanel = document.getElementById('design-sprint-edge-panel');
@@ -256,6 +260,10 @@ const designSprintShowClockBtn = document.getElementById('design-sprint-show-clo
 const designSprintShowPomodoroBtn = document.getElementById('design-sprint-show-pomodoro-btn');
 const designSprintShowProgressBtn = document.getElementById('design-sprint-show-progress-btn');
 const designSprintTimeModal = document.getElementById('design-sprint-time-modal');
+const earlyFinishModal = document.getElementById('design-sprint-early-finish-modal');
+const earlyFinishMessage = document.getElementById('design-sprint-early-finish-message');
+const earlyFinishNextBtn = document.getElementById('design-sprint-early-finish-next-btn');
+const earlyFinishFreeBtn = document.getElementById('design-sprint-early-finish-free-btn');
 const designSprintWrapUpStep = document.getElementById('design-sprint-wrap-up-step');
 const designSprintExtendStep = document.getElementById('design-sprint-extend-step');
 const designSprintWrapUpTaskNameEl = document.getElementById('design-sprint-wrap-up-task-name');
@@ -343,6 +351,7 @@ const timerHideToast = document.getElementById('timer-hide-toast');
 const timerActionsToggle = document.getElementById('timer-actions-toggle');
 const timerActionsGroup = document.getElementById('timer-actions-group');
 const pauseBtn = document.getElementById('pause-btn');
+const restartTaskBtn = document.getElementById('restart-task-btn');
 const timerDisplay = document.getElementById('timer-display');
 const timerModeLabel = document.getElementById('timer-mode-label');
 const focusStack = document.getElementById('focus-stack');
@@ -359,6 +368,7 @@ const completeBtn = document.getElementById('complete-btn');
 const skipBtn = document.getElementById('skip-btn');
 const expiredActions = document.getElementById('expired-actions');
 const expiredCompleteBtn = document.getElementById('expired-complete-btn');
+const expiredRestartBtn = document.getElementById('expired-restart-btn');
 const extendBtn = document.getElementById('extend-btn');
 const extendPanel = document.getElementById('extend-panel');
 const extendInput = document.getElementById('extend-input');
@@ -543,7 +553,7 @@ const SESSION_HISTORY_MAX = 200;
 const FOCUS_BAR_BASE_HEIGHT = 56;
 const FOCUS_BAR_BASE_MIN_WIDTH = 300;
 const FOCUS_BAR_BASE_MAX_WIDTH = 450;
-const FOCUS_BAR_ACTIONS_OPEN_EXTRA = 160;
+const FOCUS_BAR_ACTIONS_OPEN_EXTRA = 192;
 const FOCUS_BAR_SCALE_SMALL = 0.75;
 const DESIGN_SPRINT_BAR_HEIGHT = 30;
 const DESIGN_SPRINT_WRAP_UP_TOAST_EXTRA = 44;
@@ -809,10 +819,14 @@ function getDesignSprintTimeModalOverlayHeight() {
   return 720;
 }
 
+let sprintSchedulerOpen = false;
+
 function isDesignSprintOverlayOpen() {
   return isDesignSprintTimeModalOpen()
     || isDesignSprintShortcutModalOpen()
-    || designSprintMenuCentered;
+    || isEarlyFinishModalOpen()
+    || designSprintMenuCentered
+    || sprintSchedulerOpen;
 }
 
 function measureDesignSprintInwardSize(element) {
@@ -986,9 +1000,14 @@ function isDesignSprintTaskOvertimeActive(task, taskIndex) {
 function getDesignSprintProgressRatio(task, taskIndex) {
   if (task.completed) return 1;
   if (!task.limitMs) return 0;
+  if (isDesignSprintTaskOvertimeActive(task, taskIndex)) return 1;
   const elapsedMs = getDesignSprintTaskElapsedMs(task, taskIndex);
-  if (elapsedMs <= 0) return 0;
-  return Math.min(1, elapsedMs / task.limitMs);
+  const remainingMs = taskIndex === state.focusTaskIndex && !task.completed
+    ? getTaskDisplayMs(task)
+    : getTaskDisplayMsForElapsed(task, elapsedMs, false);
+  const consumedMs = task.limitMs - Math.max(0, remainingMs);
+  if (consumedMs <= 0) return 0;
+  return Math.min(1, consumedMs / task.limitMs);
 }
 
 function getDesignSprintSegmentLabelText(task, taskIndex) {
@@ -1223,14 +1242,18 @@ function syncDesignSprintTaskMenuContent() {
     const label = state.isRunning ? 'Pause' : 'Resume';
     designSprintPauseBtn.classList.toggle('is-paused', !state.isRunning);
     designSprintPauseBtn.setAttribute('aria-label', label);
-    designSprintPauseBtn.title = label;
+    designSprintPauseBtn.title = `${label} (${shortcutLabel('sprintPause')})`;
+  }
+  if (designSprintCompleteBtn) {
+    designSprintCompleteBtn.title = `Complete (${shortcutLabel('sprintComplete')})`;
+    designSprintCompleteBtn.setAttribute('aria-keyshortcuts', bindingToAccelerator(getShortcutBinding('sprintComplete')));
   }
   if (designSprintFullscreenBtn) {
     const label = isDesignSprintFullscreen() ? 'Exit fullscreen' : 'Fullscreen';
     const labelEl = designSprintFullscreenBtn.querySelector('.design-sprint-task-menu-label');
     if (labelEl) labelEl.textContent = label;
     else designSprintFullscreenBtn.textContent = label;
-    designSprintFullscreenBtn.title = `${label} (Control–Option–F)`;
+    designSprintFullscreenBtn.title = `${label} (${shortcutLabel('sprintFullscreen')})`;
   }
   if (designSprintSkipBtn) {
     if (isPomodoroBreakActive()) {
@@ -1243,7 +1266,41 @@ function syncDesignSprintTaskMenuContent() {
   }
   if (designSprintCompleteBtn) designSprintCompleteBtn.disabled = isPomodoroBreakActive();
   if (designSprintExtendBtn) designSprintExtendBtn.disabled = isPomodoroBreakActive();
+  if (designSprintSchedulerBtn) {
+    const sessionId = sprintSchedulerSessionId();
+    const show = isLabsFeatureEnabled('scheduler') && !!sessionId;
+    designSprintSchedulerBtn.classList.toggle('hidden', !show);
+    designSprintSchedulerBtn.disabled = !show;
+  }
   return true;
+}
+
+function sprintSchedulerSessionId() {
+  const current = getCurrentTask();
+  if (current?.sourceSessionId) return current.sourceSessionId;
+  const queued = state.sessionTasks.find((task) => task.sourceSessionId && !task.completed && !task.freeTime);
+  return queued?.sourceSessionId || null;
+}
+
+function openSchedulerFromSprint() {
+  const sessionId = sprintSchedulerSessionId();
+  if (!isLabsFeatureEnabled('scheduler') || !sessionId || !isDesignSprintFocus()) return;
+  closeDesignSprintActionsModal();
+  sprintSchedulerOpen = true;
+  document.body.classList.add('design-sprint-scheduler-open');
+  openGanttChart('queue', sessionId);
+  scheduleFocusDimensionsUpdate();
+  syncDesignSprintInteraction();
+}
+
+function returnToSprintFromScheduler() {
+  sprintSchedulerOpen = false;
+  document.body.classList.remove('design-sprint-scheduler-open');
+  alignSprintToScheduleClock({ sync: true });
+  if (isDesignSprintFocus()) renderDesignSprintBar();
+  updateTimerDisplay();
+  scheduleFocusDimensionsUpdate();
+  syncDesignSprintInteraction();
 }
 
 function measureDesignSprintTaskMenuExtent() {
@@ -1696,7 +1753,9 @@ function shouldDesignSprintPassClicks() {
     && !isDesignSprintFullscreen()
     && !isDesignSprintTaskMenuOpen()
     && !isDesignSprintTimeModalOpen()
-    && !isDesignSprintShortcutModalOpen();
+    && !isDesignSprintShortcutModalOpen()
+    && !isEarlyFinishModalOpen()
+    && !sprintSchedulerOpen;
 }
 
 let designSprintShortcutFailureAlerted = false;
@@ -1717,7 +1776,7 @@ function syncDesignSprintInteraction({ blurIfFocused = false } = {}) {
     if (shortcut && registered === false && !designSprintShortcutFailureAlerted) {
       designSprintShortcutFailureAlerted = true;
       showAppAlert(
-        'Control–Option–S is already in use, so the sprint menu could not be opened from the keyboard.',
+        'A sprint shortcut is already in use, so the keyboard controls could not all be registered.',
         { title: 'Sprint' },
       );
     }
@@ -1726,13 +1785,83 @@ function syncDesignSprintInteraction({ blurIfFocused = false } = {}) {
   });
 }
 
-function handleDesignSprintShortcut() {
+function handleDesignSprintSchedulerShortcut() {
   if (!isDesignSprintFocus()) return;
   if (isDesignSprintShortcutModalOpen()) {
     closeDesignSprintShortcutModal();
     return;
   }
-  if (isDesignSprintTimeModalOpen()) return;
+  if (sprintSchedulerOpen) {
+    closeGanttChart();
+    return;
+  }
+  if (isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+  openSchedulerFromSprint();
+}
+
+function goToDashboardFromSprint() {
+  if (sprintSchedulerOpen) {
+    sprintSchedulerOpen = false;
+    document.body.classList.remove('design-sprint-scheduler-open');
+    endGanttDrag();
+    hideGanttColorMenu();
+    ganttTarget = null;
+    ganttModal.classList.add('hidden');
+  }
+  closeDesignSprintTimeModal();
+  closeEarlyFinishModal();
+  backToEdit();
+}
+
+function handleDesignSprintDashboardShortcut() {
+  if (!isDesignSprintFocus()) return;
+  goToDashboardFromSprint();
+}
+
+function handleDesignSprintCompleteShortcut() {
+  if (!isDesignSprintFocus() || sprintSchedulerOpen) return;
+  if (isDesignSprintShortcutModalOpen() || isEarlyFinishModalOpen()) return;
+  closeDesignSprintActionsModal();
+  completeCurrentTask();
+}
+
+function handleDesignSprintPauseShortcut() {
+  if (!isDesignSprintFocus()) return;
+  if (isDesignSprintShortcutModalOpen() || isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+  toggleTimer();
+}
+
+let lastDesignSprintTaskNavAt = 0;
+
+function handleDesignSprintTaskShortcut(direction) {
+  if (!isDesignSprintFocus() || sprintSchedulerOpen) return;
+  if (isDesignSprintShortcutModalOpen() || isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+  const now = Date.now();
+  if (now - lastDesignSprintTaskNavAt < 50) return;
+  lastDesignSprintTaskNavAt = now;
+  const current = getFocusTaskIndex();
+  if (current < 0) return;
+  const step = direction < 0 ? -1 : 1;
+  let next = -1;
+  for (let index = current + step; index >= 0 && index < state.sessionTasks.length; index += step) {
+    const task = state.sessionTasks[index];
+    if (task && !task.completed) {
+      next = index;
+      break;
+    }
+  }
+  if (next < 0) return;
+  closeDesignSprintActionsModal();
+  switchToTask(next);
+}
+
+function handleDesignSprintShortcut() {
+  if (!isDesignSprintFocus() || sprintSchedulerOpen) return;
+  if (isDesignSprintShortcutModalOpen()) {
+    closeDesignSprintShortcutModal();
+    return;
+  }
+  if (isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
   if (isDesignSprintTaskMenuOpen()) {
     closeDesignSprintActionsModal();
     return;
@@ -1774,6 +1903,7 @@ function enterDesignSprintFullscreen() {
   if (!menuOpen) applyFocusWindowSizeImmediate();
   updateDesignSprintFullscreenClock();
   syncDesignSprintApproachGlow();
+  syncDesignSprintPauseBorder();
   if (!isInitializing) persist();
   syncDesignSprintInteraction();
 }
@@ -1785,6 +1915,7 @@ function exitDesignSprintFullscreen() {
   closeDesignSprintFullscreenOptions();
   updateDesignSprintFullscreenClock();
   syncDesignSprintApproachGlow();
+  syncDesignSprintPauseBorder();
   const menuOpen = isDesignSprintTaskMenuOpen();
   closeDesignSprintActionsModal();
   if (!menuOpen && state.mode === 'focus') applyFocusWindowSizeImmediate();
@@ -1816,12 +1947,12 @@ let designSprintApproachGlowKey = '';
 let designSprintApproachGlowTaskIndex = null;
 
 function getDesignSprintApproachGlowState() {
-  if (!isDesignSprintFocus() || state.limitExpired || isPomodoroBreakActive()) return null;
+  if (!isDesignSprintFocus() || !state.isRunning || state.limitExpired || isPomodoroBreakActive()) return null;
 
   let chosen = null;
   const current = getCurrentTask();
   if (current?.limitMs && !isTaskOvertimeActive()) {
-    const remaining = current.limitMs - state.elapsedMs;
+    const remaining = getTaskDisplayMs(current);
     if (remaining > 0 && remaining <= DESIGN_SPRINT_WRAP_UP_MS) {
       chosen = { remaining, tone: 'task' };
     }
@@ -1861,7 +1992,23 @@ function applyDesignSprintApproachGlow(next) {
   window.slashIt.setSprintApproachGlow({ opacity: next.opacity, tone: next.tone });
 }
 
+let designSprintPauseBorderOn = null;
+
+function syncDesignSprintPauseBorder() {
+  const paused = isDesignSprintFocus()
+    && !state.isRunning
+    && !state.limitExpired
+    && !isDesignSprintTimeModalOpen()
+    && !isEarlyFinishModalOpen();
+  document.body.classList.toggle('design-sprint-paused', paused);
+  const overlay = paused && !isDesignSprintFullscreen();
+  if (overlay === designSprintPauseBorderOn) return;
+  designSprintPauseBorderOn = overlay;
+  window.slashIt?.setSprintPauseBorder?.(overlay);
+}
+
 function syncDesignSprintApproachGlow() {
+  syncDesignSprintPauseBorder();
   if (state.focusTaskIndex !== designSprintApproachGlowTaskIndex) {
     designSprintApproachGlowTaskIndex = state.focusTaskIndex;
     designSprintApproachGlowKey = '';
@@ -1885,7 +2032,7 @@ function checkDesignSprintTimerMilestones() {
     hideDesignSprintWrapUpToast();
     return;
   }
-  const remaining = current.limitMs - state.elapsedMs;
+  const remaining = getTaskDisplayMs(current);
   if (remaining <= 0 || remaining > DESIGN_SPRINT_WRAP_UP_MS) {
     hideDesignSprintWrapUpToast();
     return;
@@ -1996,7 +2143,7 @@ function getDesignSprintSessionLeftMs() {
     if (!task || task.completed || task.skipped || !task.limitMs || index < focusIndex) return sum;
     if (index > focusIndex) return sum + task.limitMs;
     if (isTaskOvertimeActive() || state.elapsedMs >= task.limitMs) return sum;
-    return sum + Math.max(0, task.limitMs - state.elapsedMs);
+    return sum + getTaskDisplayMs(task);
   }, 0);
 }
 
@@ -2211,7 +2358,7 @@ function setTimerBarHideShortcut(enabled) {
     if (enabled && registered === false && !timerHideShortcutFailureAlerted) {
       timerHideShortcutFailureAlerted = true;
       showAppAlert(
-        'Control–Option–S is already in use, so the timebar cannot be shown again from the keyboard. It still comes back on its own after 5 minutes.',
+        `${shortcutLabel('sprintScheduler')} is already in use, so the timebar cannot be shown again from the keyboard. It still comes back on its own after 5 minutes.`,
         { title: 'Timebar hidden' },
       );
     }
@@ -2307,15 +2454,16 @@ function measureTimerBarWidthFromDom() {
 function updateTimerBarControlLabels() {
   if (timerSizeBtn) {
     timerSizeBtn.classList.remove('timer-size-btn--next-fullscreen');
+    const fullscreenShortcut = shortcutLabel('sprintFullscreen');
     if (state.timerBarSize === 'small') {
-      timerSizeBtn.title = 'Fullscreen timer (Control–Option–F)';
+      timerSizeBtn.title = `Fullscreen timer (${fullscreenShortcut})`;
       timerSizeBtn.setAttribute('aria-label', 'Enter fullscreen timer mode');
       timerSizeBtn.classList.add('timer-size-btn--next-fullscreen');
     } else if (state.timerBarSize === 'fullscreen') {
-      timerSizeBtn.title = 'Normal timer bar (Control–Option–F)';
+      timerSizeBtn.title = `Normal timer bar (${fullscreenShortcut})`;
       timerSizeBtn.setAttribute('aria-label', 'Return to normal timer bar size');
     } else {
-      timerSizeBtn.title = 'Smaller timer bar (Control–Option–F for fullscreen)';
+      timerSizeBtn.title = `Smaller timer bar (${fullscreenShortcut} for fullscreen)`;
       timerSizeBtn.setAttribute('aria-label', 'Make timer bar smaller');
     }
   }
@@ -3132,6 +3280,7 @@ function normalizeSessionTask(task) {
   const ganttColor = normalizeGanttColor(task.ganttColor);
   if (ganttColor) normalized.ganttColor = ganttColor;
   if (task.freeTime) normalized.freeTime = true;
+  if (task.startedEarly) normalized.startedEarly = true;
   applyTaskCreatedAt(normalized, task);
   return applyTaskDetailFields(normalized, task);
 }
@@ -3341,13 +3490,47 @@ function clampTasksToSessionWindow(session) {
   if (!session) return;
   const planned = getPlannedSession(session.id)?.tasks || [];
   const queued = state.sessionTasks.filter((task) => task.sourceSessionId === session.id);
-  const openQueued = queued.filter((task) => !task.completed);
+  const openQueued = queued.filter((task) => !task.completed && !task.freeTime);
   if (session.windowStartMinutes == null || session.windowEndMinutes == null || session.windowStartMinutes === session.windowEndMinutes) {
     return;
   }
   const timeline = getPlacementTimeline(session);
   resolveFreeDayPlacements(planned, timeline);
   resolveFreeDayPlacements(openQueued, timeline);
+}
+
+function msUntilScheduledEnd(task, now = Date.now()) {
+  if (task?.windowStartMinutes == null || !(task.limitMs > 0)) return null;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const date = new Date(now);
+  const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const nowMs = now - midnight;
+  const start = task.windowStartMinutes * 60 * 1000;
+  const end = start + task.limitMs;
+  if (end <= dayMs) {
+    if (nowMs >= end) return 0;
+    return end - nowMs;
+  }
+  const morningEnd = end - dayMs;
+  if (nowMs >= start) return end - nowMs;
+  if (nowMs < morningEnd) return morningEnd - nowMs;
+  const sinceEnd = nowMs - morningEnd;
+  const untilStart = start - nowMs;
+  if (sinceEnd <= untilStart) return 0;
+  return end - nowMs;
+}
+
+function taskWindowContainsNow(task, now = Date.now()) {
+  if (task?.windowStartMinutes == null || !(task.limitMs > 0)) return false;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const date = new Date(now);
+  const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const nowMs = now - midnight;
+  const start = task.windowStartMinutes * 60 * 1000;
+  const end = start + task.limitMs;
+  if (end <= dayMs) return nowMs >= start && nowMs < end;
+  const morningEnd = end - dayMs;
+  return nowMs >= start || nowMs < morningEnd;
 }
 
 function taskWindowLabel(task, session) {
@@ -3966,14 +4149,480 @@ function isListTemplateNameTaken(name, excludeId = null) {
   );
 }
 
+const SHORTCUTS_STORAGE_KEY = 'supaslash.keyboardShortcuts';
+
+const SHORTCUT_CATALOG = [
+  { id: 'newSession', label: 'Create new session', context: 'editGlobal', binding: { key: 'n', command: true } },
+  { id: 'quickStart', label: 'Quick Start session (Labs)', context: 'editGlobal', binding: { key: 'q' } },
+  { id: 'quickStartAddTask', label: 'Add next task in Quick Start modal', context: 'quickStart', binding: { key: 'Enter' } },
+  { id: 'quickStartStart', label: 'Start session from Quick Start modal', context: 'quickStart', binding: { key: 'Enter', shift: true } },
+  { id: 'templateTrigger', label: 'Insert task or list template (from New Task input)', context: 'templateChar', character: true, suffix: 'then pick', binding: { key: '/' } },
+  { id: 'templateNav', label: 'Navigate template suggestions', readOnly: true, keys: ['↑', '↓', 'Enter'] },
+  { id: 'addTask', label: 'Add task to session (from New Task input)', context: 'newTask', binding: { key: 'Enter' } },
+  { id: 'addToQueue', label: 'Add task to Queue (from New Task input)', context: 'newTask', binding: { key: 'Enter', command: true } },
+  { id: 'sendAllToQueue', label: 'Send all tasks from focused session to Queue', context: 'editGlobal', binding: { key: 'Enter', command: true, shift: true } },
+  { id: 'startSession', label: 'Start Session', context: 'editGlobal', binding: { key: 'Enter', shift: true } },
+  { id: 'toggleSelection', label: 'Toggle task selection', readOnly: true, keys: ['⌘ Click'] },
+  { id: 'selectRange', label: 'Select task range', readOnly: true, keys: ['⇧ Click'] },
+  { id: 'deleteSelected', label: 'Delete selected tasks', context: 'editGlobal', binding: { key: 'Delete' } },
+  { id: 'undo', label: 'Undo last action', context: 'editGlobal', binding: { key: 'z', command: true } },
+  { id: 'redo', label: 'Redo last action', context: 'editGlobal', binding: { key: 'z', command: true, shift: true } },
+  { id: 'renameTask', label: 'Rename task', readOnly: true, keys: ['Double-click'] },
+  { id: 'closeDialogs', label: 'Close menus and dialogs', readOnly: true, keys: ['Escape'] },
+  { id: 'reorderTasks', label: 'Reorder tasks', readOnly: true, keys: ['Drag'] },
+  { id: 'sprintMenu', label: 'Open or close the sprint menu', context: 'sprintGlobal', global: true, acceleratorId: 'menu', binding: { key: 'm', ctrl: true, alt: true } },
+  { id: 'sprintScheduler', label: 'Open or close the scheduler', context: 'sprintGlobal', global: true, acceleratorId: 'scheduler', binding: { key: 's', ctrl: true, alt: true } },
+  { id: 'sprintFullscreen', label: 'Toggle fullscreen', context: 'sprintGlobal', global: true, acceleratorId: 'fullscreen', binding: { key: 'f', ctrl: true, alt: true } },
+  { id: 'sprintPause', label: 'Pause and play', context: 'sprintGlobal', global: true, acceleratorId: 'pause', binding: { key: 'p', ctrl: true, alt: true } },
+  { id: 'sprintPrevTask', label: 'Previous unfinished task', context: 'sprintGlobal', global: true, acceleratorId: 'taskPrev', binding: { key: 'ArrowLeft', ctrl: true, alt: true } },
+  { id: 'sprintNextTask', label: 'Next unfinished task', context: 'sprintGlobal', global: true, acceleratorId: 'taskNext', binding: { key: 'ArrowRight', ctrl: true, alt: true } },
+  { id: 'sprintDashboard', label: 'Go to dashboard', context: 'sprintGlobal', global: true, acceleratorId: 'dashboard', binding: { key: 'd', ctrl: true, alt: true } },
+  { id: 'sprintComplete', label: 'Complete current task', context: 'sprintGlobal', global: true, acceleratorId: 'complete', binding: { key: 'c', ctrl: true, alt: true } },
+];
+
+const ACCELERATOR_KEY_NAMES = {
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ' ': 'Space',
+  Escape: 'Escape',
+  Enter: 'Enter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Tab: 'Tab',
+};
+
+let shortcutOverrides = loadShortcutOverrides();
+let shortcutRecordingId = null;
+let shortcutRecordingBusy = false;
+
+function loadShortcutOverrides() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHORTCUTS_STORAGE_KEY) || '{}');
+    if (!raw || typeof raw !== 'object') return {};
+    const next = {};
+    SHORTCUT_CATALOG.forEach((def) => {
+      if (def.readOnly || !raw[def.id]) return;
+      const binding = normalizeShortcutBinding(raw[def.id]);
+      if (binding) next[def.id] = binding;
+    });
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function normalizeShortcutBinding(raw) {
+  if (!raw || typeof raw.key !== 'string' || !raw.key) return null;
+  const key = raw.key.length === 1 ? raw.key.toLowerCase() : raw.key;
+  return {
+    key,
+    command: !!raw.command,
+    meta: !!raw.meta,
+    ctrl: !!raw.ctrl,
+    shift: !!raw.shift,
+    alt: !!raw.alt,
+  };
+}
+
+function getShortcutDef(id) {
+  return SHORTCUT_CATALOG.find((def) => def.id === id) || null;
+}
+
+function bindingsEqual(a, b) {
+  if (!a || !b) return false;
+  return a.key === b.key
+    && !!a.command === !!b.command
+    && !!a.meta === !!b.meta
+    && !!a.ctrl === !!b.ctrl
+    && !!a.shift === !!b.shift
+    && !!a.alt === !!b.alt;
+}
+
+function getShortcutBinding(id) {
+  if (shortcutOverrides[id]) return shortcutOverrides[id];
+  const def = getShortcutDef(id);
+  return def ? normalizeShortcutBinding(def.binding) : null;
+}
+
+function saveShortcutOverrides() {
+  localStorage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(shortcutOverrides));
+}
+
+function setShortcutOverride(id, binding) {
+  const def = getShortcutDef(id);
+  if (!def) return;
+  if (bindingsEqual(binding, normalizeShortcutBinding(def.binding))) delete shortcutOverrides[id];
+  else shortcutOverrides[id] = binding;
+  saveShortcutOverrides();
+}
+
+function isModifierKey(key) {
+  return key === 'Meta' || key === 'Control' || key === 'Alt' || key === 'Shift';
+}
+
+function shortcutEventKey(event) {
+  if (!event || typeof event.key !== 'string') return '';
+  if (event.code === 'ArrowLeft' || event.code === 'ArrowRight' || event.code === 'ArrowUp' || event.code === 'ArrowDown') {
+    return event.code;
+  }
+  if (event.code === 'NumpadEnter' || event.key === 'Enter') return 'Enter';
+  if (event.key === ' ') return ' ';
+  if (event.key.length === 1) return event.key.toLowerCase();
+  return event.key;
+}
+
+function acceleratorKeyName(key) {
+  if (ACCELERATOR_KEY_NAMES[key]) return ACCELERATOR_KEY_NAMES[key];
+  if (/^f\d{1,2}$/i.test(key)) return key.toUpperCase();
+  if (key.length === 1 && /[a-z0-9]/i.test(key)) return key.toUpperCase();
+  return null;
+}
+
+function bindingToAccelerator(binding) {
+  if (!binding) return '';
+  const keyName = acceleratorKeyName(binding.key);
+  if (!keyName) return '';
+  const parts = [];
+  if (binding.ctrl) parts.push('Control');
+  if (binding.alt) parts.push('Alt');
+  if (binding.shift) parts.push('Shift');
+  if (binding.meta || binding.command) parts.push('Command');
+  if (parts.length === 0) return '';
+  parts.push(keyName);
+  return parts.join('+');
+}
+
+function isUsableShortcutKey(key, { global = false, character = false } = {}) {
+  if (!key || isModifierKey(key) || key === 'Escape') return false;
+  if (character) return key.length === 1 && key !== ' ';
+  if (global) return !!acceleratorKeyName(key);
+  return key.length === 1
+    || ['Enter', 'Delete', 'Backspace', 'Tab', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)
+    || /^F\d{1,2}$/i.test(key);
+}
+
+function formatKeyLabel(key, { global = false } = {}) {
+  if (global && key === 'ArrowLeft') return 'Left Arrow';
+  if (global && key === 'ArrowRight') return 'Right Arrow';
+  if (global && key === 'ArrowUp') return 'Up Arrow';
+  if (global && key === 'ArrowDown') return 'Down Arrow';
+  if (key === 'ArrowLeft') return '←';
+  if (key === 'ArrowRight') return '→';
+  if (key === 'ArrowUp') return '↑';
+  if (key === 'ArrowDown') return '↓';
+  if (key === ' ') return 'Space';
+  if (key.length === 1) return key.toUpperCase();
+  return key;
+}
+
+function formatShortcutLabel(binding, { global = false } = {}) {
+  if (!binding) return '';
+  if (global) {
+    const parts = [];
+    if (binding.ctrl) parts.push('Control');
+    if (binding.alt) parts.push('Option');
+    if (binding.shift) parts.push('Shift');
+    if (binding.meta) parts.push('⌘');
+    parts.push(formatKeyLabel(binding.key, { global: true }));
+    return parts.join('–');
+  }
+  const parts = [];
+  if (binding.command || binding.meta || binding.ctrl) parts.push('⌘');
+  if (binding.alt) parts.push('⌥');
+  if (binding.shift) parts.push('⇧');
+  parts.push(formatKeyLabel(binding.key));
+  return parts.join(' ');
+}
+
+function shortcutLabel(id) {
+  const def = getShortcutDef(id);
+  return formatShortcutLabel(getShortcutBinding(id), { global: !!def?.global });
+}
+
+function shortcutConflictKey(def, binding) {
+  if (def.global) return `sprint:${bindingToAccelerator(binding)}`;
+  if (def.character) return `char:${binding.key}`;
+  const command = !!(binding.command || binding.meta || binding.ctrl);
+  return `${def.context}|${command}|${!!binding.shift}|${!!binding.alt}|${binding.key}`;
+}
+
+function findShortcutConflict(id, binding) {
+  const def = getShortcutDef(id);
+  if (!def) return null;
+  const key = shortcutConflictKey(def, binding);
+  return SHORTCUT_CATALOG.find((other) => {
+    if (other.id === id || other.readOnly) return false;
+    if (other.context !== def.context) return false;
+    return shortcutConflictKey(other, getShortcutBinding(other.id)) === key;
+  }) || null;
+}
+
+function matchesShortcut(event, id) {
+  const def = getShortcutDef(id);
+  if (!def || def.readOnly) return false;
+  const binding = getShortcutBinding(id);
+  if (!binding) return false;
+  const key = shortcutEventKey(event);
+  const defaultBinding = normalizeShortcutBinding(def.binding);
+  const allowBackspace = id === 'deleteSelected'
+    && bindingsEqual(binding, defaultBinding)
+    && key === 'Backspace';
+  if (key !== binding.key && !allowBackspace) return false;
+  const meta = !!(event.metaKey || event.getModifierState?.('Meta'));
+  const ctrl = !!(event.ctrlKey || event.getModifierState?.('Control'));
+  const shift = !!(event.shiftKey || event.getModifierState?.('Shift'));
+  const alt = !!(event.altKey || event.getModifierState?.('Alt'));
+  if (def.global) {
+    return !!binding.meta === meta
+      && !!binding.ctrl === ctrl
+      && !!binding.shift === shift
+      && !!binding.alt === alt;
+  }
+  if (binding.command) {
+    if (!(meta || ctrl)) return false;
+  } else if (meta || ctrl) {
+    return false;
+  }
+  return !!binding.shift === shift && !!binding.alt === alt;
+}
+
+function isShortcutRecording() {
+  return !!shortcutRecordingId;
+}
+
+function templateTriggerChar() {
+  const key = getShortcutBinding('templateTrigger')?.key;
+  return key && key.length === 1 ? key : '/';
+}
+
+function currentSprintAccelerators() {
+  const map = {};
+  SHORTCUT_CATALOG.forEach((def) => {
+    if (!def.acceleratorId) return;
+    map[def.acceleratorId] = bindingToAccelerator(getShortcutBinding(def.id));
+  });
+  return map;
+}
+
+function pushSprintShortcutConfig({ suspended }) {
+  if (!window.slashIt?.setSprintShortcutConfig) return Promise.resolve(true);
+  return window.slashIt.setSprintShortcutConfig({
+    accelerators: currentSprintAccelerators(),
+    suspended: !!suspended,
+  }).catch((err) => {
+    console.error('Failed to update sprint shortcuts:', err);
+    return false;
+  });
+}
+
+function bindingFromShortcutEvent(event, def) {
+  const key = shortcutEventKey(event);
+  if (!isUsableShortcutKey(key, { global: !!def.global, character: !!def.character })) return null;
+  if (def.character) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+    return normalizeShortcutBinding({ key });
+  }
+  if (def.global) {
+    const binding = normalizeShortcutBinding({
+      key,
+      meta: event.metaKey,
+      ctrl: event.ctrlKey,
+      shift: event.shiftKey,
+      alt: event.altKey,
+    });
+    if (!bindingToAccelerator(binding)) return null;
+    return binding;
+  }
+  return normalizeShortcutBinding({
+    key,
+    command: !!(event.metaKey || event.ctrlKey),
+    shift: event.shiftKey,
+    alt: event.altKey,
+  });
+}
+
+function renderShortcutsList() {
+  if (!shortcutsList) return;
+  shortcutsList.innerHTML = SHORTCUT_CATALOG.map((def) => {
+    const label = `<dt>${escapeHtml(def.label)}</dt>`;
+    if (def.readOnly) {
+      const keys = def.keys.map((key) => `<kbd class="shortcut-key">${escapeHtml(key)}</kbd>`).join(' ');
+      return `<div class="shortcuts-row">${label}<dd>${keys}</dd></div>`;
+    }
+    const recording = shortcutRecordingId === def.id;
+    const chip = recording
+      ? 'Press keys…'
+      : formatShortcutLabel(getShortcutBinding(def.id), { global: !!def.global });
+    const suffix = def.suffix ? `<span class="shortcuts-suffix">${escapeHtml(def.suffix)}</span>` : '';
+    return `<div class="shortcuts-row">${label}<dd><button type="button" class="shortcut-key shortcut-key-btn${recording ? ' is-recording' : ''}" data-shortcut-id="${def.id}" aria-pressed="${recording ? 'true' : 'false'}">${escapeHtml(chip)}</button>${suffix}</dd></div>`;
+  }).join('');
+  if (shortcutRecordingId) {
+    shortcutsList.querySelector(`[data-shortcut-id="${shortcutRecordingId}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function updateShortcutSurfaces() {
+  const tooltip = document.getElementById('quick-start-shortcut-hint');
+  if (tooltip) {
+    tooltip.innerHTML = `Press <kbd class="shortcut-key">${escapeHtml(shortcutLabel('quickStartAddTask'))}</kbd> to add the next task. Press <kbd class="shortcut-key">${escapeHtml(shortcutLabel('quickStartStart'))}</kbd> to start your session.`;
+  }
+  const welcome = document.getElementById('design-sprint-shortcut-message');
+  if (welcome) {
+    welcome.textContent = `Your race against time rests at the bottom of your screen. ${shortcutLabel('sprintMenu')} opens the menu. ${shortcutLabel('sprintScheduler')} opens the scheduler. ${shortcutLabel('sprintPause')} pauses.`;
+  }
+  const toast = document.getElementById('timer-hide-toast-message');
+  if (toast) {
+    toast.textContent = `Timebar hidden for 5m. Press ${shortcutLabel('sprintScheduler')} to show again.`;
+  }
+  const pauseAccelerator = bindingToAccelerator(getShortcutBinding('sprintPause'));
+  const fullscreenAccelerator = bindingToAccelerator(getShortcutBinding('sprintFullscreen'));
+  const schedulerAccelerator = bindingToAccelerator(getShortcutBinding('sprintScheduler'));
+  if (designSprintPauseBtn) {
+    const pauseName = designSprintPauseBtn.getAttribute('aria-label') || 'Pause';
+    designSprintPauseBtn.title = `${pauseName} (${shortcutLabel('sprintPause')})`;
+    designSprintPauseBtn.setAttribute('aria-keyshortcuts', pauseAccelerator);
+  }
+  if (designSprintFullscreenBtn) {
+    const fullscreenName = designSprintFullscreenBtn.querySelector('.design-sprint-task-menu-label')?.textContent
+      || 'Fullscreen';
+    designSprintFullscreenBtn.title = `${fullscreenName} (${shortcutLabel('sprintFullscreen')})`;
+    designSprintFullscreenBtn.setAttribute('aria-keyshortcuts', fullscreenAccelerator);
+  }
+  if (designSprintSchedulerBtn) {
+    designSprintSchedulerBtn.title = `Scheduler (${shortcutLabel('sprintScheduler')})`;
+    designSprintSchedulerBtn.setAttribute('aria-keyshortcuts', schedulerAccelerator);
+  }
+  if (designSprintDashboardBtn) {
+    const dashboardAccelerator = bindingToAccelerator(getShortcutBinding('sprintDashboard'));
+    designSprintDashboardBtn.title = `Dashboard (${shortcutLabel('sprintDashboard')})`;
+    designSprintDashboardBtn.setAttribute('aria-keyshortcuts', dashboardAccelerator);
+  }
+  if (designSprintCompleteBtn) {
+    const completeAccelerator = bindingToAccelerator(getShortcutBinding('sprintComplete'));
+    designSprintCompleteBtn.title = `Complete (${shortcutLabel('sprintComplete')})`;
+    designSprintCompleteBtn.setAttribute('aria-keyshortcuts', completeAccelerator);
+  }
+  renderShortcutsList();
+  if (typeof updateTimerBarControlLabels === 'function') updateTimerBarControlLabels();
+  if (typeof syncDesignSprintTaskMenuContent === 'function') syncDesignSprintTaskMenuContent();
+}
+
+function beginShortcutRecording(id) {
+  const def = getShortcutDef(id);
+  if (!def || def.readOnly) return;
+  shortcutRecordingId = id;
+  renderShortcutsList();
+  void pushSprintShortcutConfig({ suspended: true });
+}
+
+function cancelShortcutRecording() {
+  if (!shortcutRecordingId) return;
+  shortcutRecordingId = null;
+  renderShortcutsList();
+  void pushSprintShortcutConfig({ suspended: false });
+}
+
+async function commitRecordedShortcut(binding) {
+  const id = shortcutRecordingId;
+  const def = getShortcutDef(id);
+  if (!id || !def || shortcutRecordingBusy) return;
+  const conflict = findShortcutConflict(id, binding);
+  if (conflict) {
+    showAppAlert(`That shortcut is already used for ${conflict.label}.`, { title: 'Shortcut' });
+    return;
+  }
+  const previous = shortcutOverrides[id] ? { ...shortcutOverrides[id] } : null;
+  shortcutRecordingBusy = true;
+  setShortcutOverride(id, binding);
+  try {
+    const registered = await pushSprintShortcutConfig({ suspended: false });
+    if (!registered) {
+      if (def.global) {
+        if (previous) shortcutOverrides[id] = previous;
+        else delete shortcutOverrides[id];
+        saveShortcutOverrides();
+      }
+      await pushSprintShortcutConfig({ suspended: false });
+      if (def.global) {
+        showAppAlert('That shortcut is already in use.', { title: 'Shortcut' });
+        renderShortcutsList();
+        return;
+      }
+    }
+    shortcutRecordingId = null;
+    updateShortcutSurfaces();
+  } finally {
+    shortcutRecordingBusy = false;
+  }
+}
+
+function resetShortcutsToDefaults() {
+  shortcutRecordingId = null;
+  shortcutOverrides = {};
+  localStorage.removeItem(SHORTCUTS_STORAGE_KEY);
+  updateShortcutSurfaces();
+  void pushSprintShortcutConfig({ suspended: false }).then((registered) => {
+    if (!registered) {
+      showAppAlert('The default shortcuts could not all be registered.', { title: 'Shortcut' });
+    }
+  });
+}
+
+function handleShortcutRecording(event) {
+  if (!shortcutRecordingId) return;
+  if (!shortcutsModal || shortcutsModal.classList.contains('hidden')) {
+    cancelShortcutRecording();
+    return;
+  }
+  if (appAlertModal && !appAlertModal.classList.contains('hidden')) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.repeat || isModifierKey(event.key)) return;
+  if (event.key === 'Escape') {
+    cancelShortcutRecording();
+    return;
+  }
+  const def = getShortcutDef(shortcutRecordingId);
+  const binding = bindingFromShortcutEvent(event, def);
+  if (!binding) {
+    if (def.character) {
+      showAppAlert('Use a single character with no modifier keys.', { title: 'Shortcut' });
+    } else if (def.global) {
+      showAppAlert('Use at least one modifier key, such as Control or Option.', { title: 'Shortcut' });
+    } else {
+      showAppAlert('That key cannot be used as a shortcut.', { title: 'Shortcut' });
+    }
+    return;
+  }
+  void commitRecordedShortcut(binding);
+}
+
+shortcutsList?.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-shortcut-id]');
+  if (!button) return;
+  const id = button.getAttribute('data-shortcut-id');
+  if (shortcutRecordingId === id) {
+    cancelShortcutRecording();
+    return;
+  }
+  beginShortcutRecording(id);
+});
+
+document.addEventListener('keydown', handleShortcutRecording, true);
+renderShortcutsList();
+
 function getSlashQuery(value) {
+  const trigger = templateTriggerChar();
   const trimmed = value.trimStart();
-  if (!trimmed.startsWith('/')) return null;
-  return trimmed.slice(1);
+  if (!trimmed.startsWith(trigger)) return null;
+  return trimmed.slice(trigger.length);
 }
 
 function isSlashInput(value) {
-  return value.trimStart().startsWith('/');
+  const trigger = templateTriggerChar();
+  return value.trimStart().startsWith(trigger);
 }
 
 function findTemplatesMatchingQuery(query) {
@@ -4974,7 +5623,9 @@ function closeQuickStartModal() {
 }
 
 function handleQuickStartTaskListKeydown(e) {
-  if (e.key !== 'Enter' && e.code !== 'NumpadEnter') return;
+  const start = matchesShortcut(e, 'quickStartStart');
+  const add = matchesShortcut(e, 'quickStartAddTask');
+  if (!start && !add) return;
 
   const target = e.target;
   if (!target.matches('.template-editor-task-text, .template-editor-task-limit')) return;
@@ -4988,7 +5639,7 @@ function handleQuickStartTaskListKeydown(e) {
   e.preventDefault();
   e.stopPropagation();
 
-  if (e.shiftKey) {
+  if (start) {
     if (!quickStartConfirmBtn?.disabled) startQuickStartSession();
     return;
   }
@@ -4997,12 +5648,14 @@ function handleQuickStartTaskListKeydown(e) {
 }
 
 function handleQuickStartSessionNameKeydown(e) {
-  if (e.key !== 'Enter' && e.code !== 'NumpadEnter') return;
+  const start = matchesShortcut(e, 'quickStartStart');
+  const add = matchesShortcut(e, 'quickStartAddTask');
+  if (!start && !add) return;
 
   e.preventDefault();
   e.stopPropagation();
 
-  if (e.shiftKey) {
+  if (start) {
     if (!quickStartConfirmBtn?.disabled) startQuickStartSession();
     return;
   }
@@ -5641,7 +6294,7 @@ function chainForTask(task) {
   if (!state.sessionTasks.includes(task)) return null;
   const session = getSessionWithWindow(task.sourceSessionId);
   const tasks = state.sessionTasks.filter(
-    (item) => item.sourceSessionId === task.sourceSessionId && !item.completed,
+    (item) => item.sourceSessionId === task.sourceSessionId && !item.completed && !item.freeTime,
   );
   return { tasks, timeline: getPlacementTimeline(session), session };
 }
@@ -5656,11 +6309,13 @@ function getGanttEntries() {
   if (ganttTarget.kind === 'planned') {
     const session = getPlannedSession(ganttTarget.sessionId);
     if (!session) return [];
-    return session.tasks.map((task, index) => ({ task, index }));
+    return session.tasks
+      .map((task, index) => ({ task, index }))
+      .filter(({ task }) => !task.freeTime);
   }
   return state.sessionTasks
     .map((task, index) => ({ task, index }))
-    .filter(({ task }) => task.sourceSessionId === ganttTarget.sessionId && !task.completed);
+    .filter(({ task }) => task.sourceSessionId === ganttTarget.sessionId && !task.completed && !task.freeTime);
 }
 
 function getGanttTimeline() {
@@ -5853,6 +6508,27 @@ function renderSessionHeadingGantt(session) {
   return renderSessionGanttButton(session.id);
 }
 
+const GANTT_LABEL_MAX_PX = 12;
+const GANTT_LABEL_MIN_PX = 8;
+
+function fitGanttSegmentLabel(segment) {
+  const label = segment?.querySelector('.gantt-segment-label');
+  if (!label || segment.clientWidth < 1) return;
+  label.style.fontSize = `${GANTT_LABEL_MAX_PX}px`;
+  let size = GANTT_LABEL_MAX_PX;
+  while (size > GANTT_LABEL_MIN_PX && label.scrollWidth > label.clientWidth + 1) {
+    size -= 1;
+    label.style.fontSize = `${size}px`;
+  }
+}
+
+function fitGanttSegmentLabels() {
+  if (!ganttChart) return;
+  ganttChart.querySelectorAll('.gantt-segment').forEach((segment) => {
+    fitGanttSegmentLabel(segment);
+  });
+}
+
 function renderGanttChart() {
   if (!ganttTarget || !ganttChart || !ganttUnscheduled) return;
   const timeline = getGanttTimeline();
@@ -5869,7 +6545,6 @@ function renderGanttChart() {
   const segments = layout.map((item, index) => {
     const name = item.task.text || 'Task';
     const range = ganttRangeLabel(timeline, item.offset, item.dur);
-    const narrow = item.dur / span < 0.08 ? ' gantt-segment--narrow' : '';
     const prev = layout[index - 1];
     const next = layout[index + 1];
     const capLeft = !prev || prev.offset + prev.dur < item.offset;
@@ -5879,52 +6554,53 @@ function renderGanttChart() {
     if (capRight) caps += ' gantt-segment--cap-right';
     return `
       <div
-        class="gantt-segment${narrow}${caps}"
+        class="gantt-segment${caps}"
         data-index="${index}"
         data-task-index="${item.index}"
         style="left:${(item.offset / span) * 100}%;width:${(item.dur / span) * 100}%;background:${ganttColorValue(item.task.ganttColor)}"
-        title="${escapeHtml(`${name} · ${range}. Right-click to change color.`)}"
+        title="${escapeHtml(`${name} · ${range}. Right-click to change color or delete.`)}"
       >
         <span class="gantt-segment-label">${escapeHtml(name)}</span>
       </div>
     `;
   }).join('');
 
-  const joints = layout.flatMap((item) => {
+  const jointsTouch = (left, right) => !!left && !!right && Math.abs((left.offset + left.dur) - right.offset) < 0.5;
+  const joints = layout.flatMap((item, index) => {
     const name = item.task.text || 'Task';
     const startTime = formatClockMinutes(timelineClock(timeline, item.offset));
     const endTime = formatClockMinutes(timelineClock(timeline, item.offset + item.dur));
-    return [`
+    const color = ganttColorValue(item.task.ganttColor);
+    const pairedStart = jointsTouch(layout[index - 1], item);
+    const pairedEnd = jointsTouch(item, layout[index + 1]);
+    const jointButton = (kind, at, time, paired) => {
+      const pairedClass = paired ? ` gantt-joint--paired gantt-joint--paired-${kind}` : '';
+      const colorStyle = paired ? `--joint-color:${color};` : '';
+      const action = kind === 'start' ? 'start' : 'end';
+      return `
         <button
           type="button"
-          class="gantt-joint"
-          data-joint="start"
+          class="gantt-joint${kind === 'end' ? ' gantt-joint--end' : ''}${pairedClass}"
+          data-joint="${kind}"
           data-task-index="${item.index}"
-          style="left:${(item.offset / span) * 100}%"
-          title="${escapeHtml(startTime)}"
-          aria-label="${escapeHtml(`Adjust the start of ${name}`)}"
+          style="left:${(at / span) * 100}%;${colorStyle}"
+          title="${escapeHtml(paired ? `${name} · ${time}` : time)}"
+          aria-label="${escapeHtml(`Adjust the ${action} of ${name}`)}"
         >
-          <span class="gantt-joint-time">${escapeHtml(startTime)}</span>
+          <span class="gantt-joint-time">${escapeHtml(time)}</span>
         </button>
-      `, `
-        <button
-          type="button"
-          class="gantt-joint gantt-joint--end"
-          data-joint="end"
-          data-task-index="${item.index}"
-          style="left:${((item.offset + item.dur) / span) * 100}%"
-          title="${escapeHtml(endTime)}"
-          aria-label="${escapeHtml(`Adjust the length of ${name}`)}"
-        >
-          <span class="gantt-joint-time">${escapeHtml(endTime)}</span>
-        </button>
-      `];
+      `;
+    };
+    return [
+      jointButton('start', item.offset, startTime, pairedStart),
+      jointButton('end', item.offset + item.dur, endTime, pairedEnd),
+    ];
   });
 
   const empty = layout.length
     ? ''
     : '<p class="gantt-empty">Add a time to a task to place it on this row.</p>';
-  const colorNote = layout.length ? ' Right-click a task to change its color.' : '';
+  const colorNote = layout.length ? ' Right-click a task to change its color or delete it.' : '';
   const hint = layout.length
     ? `<p class="gantt-hint">Drag a task to move it. Drag a dot to change its length.${colorNote}</p>`
     : '';
@@ -5939,6 +6615,7 @@ function renderGanttChart() {
     </div>
     ${hint}
   `;
+  fitGanttSegmentLabels();
 
   if (!unscheduled.length) {
     ganttUnscheduled.innerHTML = '';
@@ -6067,10 +6744,17 @@ function openGanttChart(kind, sessionId) {
 }
 
 function closeGanttChart() {
+  const returnToSprint = sprintSchedulerOpen && isDesignSprintFocus();
   endGanttDrag();
   hideGanttColorMenu();
   ganttTarget = null;
   ganttModal.classList.add('hidden');
+  if (returnToSprint) {
+    returnToSprintFromScheduler();
+    return;
+  }
+  sprintSchedulerOpen = false;
+  document.body.classList.remove('design-sprint-scheduler-open');
   renderEditView();
 }
 
@@ -6101,10 +6785,17 @@ function addFreeDayTask(entry, timeline) {
   let dur = Math.floor(wanted / snap) * snap;
   if (dur < 1) dur = wanted;
   const gaps = freeDayGaps(intervals, span);
-  const fit = gaps.find(([start, end]) => end - start >= dur);
+  let fit = gaps.find(([start, end]) => end - start >= dur);
   if (!fit) {
-    showAppAlert('There is not enough room on this schedule to add another task.', { title: 'Schedule is full' });
-    return;
+    if (!gaps.length) {
+      showAppAlert('There is not enough room on this schedule to add another task.', { title: 'Schedule is full' });
+      return;
+    }
+    fit = gaps.reduce((longest, gap) => (
+      gap[1] - gap[0] > longest[1] - longest[0] ? gap : longest
+    ));
+    const room = fit[1] - fit[0];
+    dur = room >= snap ? Math.floor(room / snap) * snap : Math.max(1, Math.floor(room));
   }
   entry.task.windowStartMinutes = timelineClock(timeline, fit[0]);
   entry.task.limitMs = dur * 60000;
@@ -6121,6 +6812,36 @@ function addGanttTask(index) {
   addFreeDayTask(entry, timeline);
 }
 
+function clearGanttTimeGuides() {
+  ganttChart?.querySelectorAll('.gantt-time-guide').forEach((guide) => guide.remove());
+}
+
+function syncGanttTimeGuide(lane, kind, minutes, span, time) {
+  let guide = lane.querySelector(`.gantt-time-guide--${kind}`);
+  if (!guide) {
+    guide = document.createElement('div');
+    guide.className = `gantt-time-guide gantt-time-guide--${kind}`;
+    guide.innerHTML = '<span class="gantt-time-guide-time"></span>';
+    lane.appendChild(guide);
+  }
+  const ratio = minutes / span;
+  guide.classList.toggle('gantt-time-guide--edge-start', ratio < 0.08);
+  guide.classList.toggle('gantt-time-guide--edge-end', ratio > 0.92);
+  guide.style.left = `${ratio * 100}%`;
+  const label = guide.querySelector('.gantt-time-guide-time');
+  if (label) label.textContent = time;
+  return guide;
+}
+
+function syncGanttTimeGuides(start, dur, span, startTime, endTime) {
+  const lane = ganttChart?.querySelector('.gantt-lane');
+  if (!lane || !span) return;
+  const end = start + dur;
+  syncGanttTimeGuide(lane, 'start', start, span, startTime);
+  const endGuide = syncGanttTimeGuide(lane, 'end', end, span, endTime);
+  endGuide?.classList.toggle('gantt-time-guide--below', dur / span < 0.12);
+}
+
 function paintFreeGanttDrag() {
   if (!ganttDrag?.free || !ganttDrag.next || !ganttChart) return;
   const timeline = getGanttTimeline();
@@ -6132,10 +6853,12 @@ function paintFreeGanttDrag() {
     segment.style.width = `${(dur / span) * 100}%`;
     const name = segment.querySelector('.gantt-segment-label')?.textContent || 'Task';
     segment.title = `${name} · ${ganttRangeLabel(timeline, start, dur)}. Right-click to change color.`;
-    segment.classList.toggle('gantt-segment--narrow', dur / span < 0.08);
+    fitGanttSegmentLabel(segment);
   }
   const startTime = formatClockMinutes(timelineClock(timeline, start));
   const endTime = formatClockMinutes(timelineClock(timeline, start + dur));
+  if (ganttDrag.mode === 'move') syncGanttTimeGuides(start, dur, span, startTime, endTime);
+  else clearGanttTimeGuides();
   const startJoint = ganttChart.querySelector(`.gantt-joint[data-task-index="${ganttDrag.taskIndex}"][data-joint="start"]`);
   const endJoint = ganttChart.querySelector(`.gantt-joint[data-task-index="${ganttDrag.taskIndex}"][data-joint="end"]`);
   if (startJoint) {
@@ -6169,7 +6892,7 @@ function paintGanttDrag() {
     segment.style.width = `${(dur / span) * 100}%`;
     const name = segment.querySelector('.gantt-segment-label')?.textContent || 'Task';
     segment.title = `${name} · ${ganttRangeLabel(timeline, offset, dur)}`;
-    segment.classList.toggle('gantt-segment--narrow', dur / span < 0.08);
+    fitGanttSegmentLabel(segment);
     const isLast = index === durs.length - 1;
     const used = durs.reduce((sum, item) => sum + item, 0);
     segment.classList.toggle('gantt-segment--end', isLast && used < span);
@@ -6243,6 +6966,7 @@ function onGanttPointerMove(e) {
 function endGanttDrag() {
   document.removeEventListener('pointermove', onGanttPointerMove);
   document.removeEventListener('pointerup', onGanttPointerUp);
+  clearGanttTimeGuides();
   ganttDrag = null;
 }
 
@@ -6309,6 +7033,7 @@ function onFreeGanttPointerDown(e) {
     trackWidth: Math.max(1, rect.width),
     next: { start: item.offset, dur: item.dur },
   };
+  if (!joint) paintFreeGanttDrag();
   document.addEventListener('pointermove', onGanttPointerMove);
   document.addEventListener('pointerup', onGanttPointerUp);
 }
@@ -6328,7 +7053,7 @@ function showGanttColorMenu(taskIndex, x, y) {
   if (!entry || !ganttColorMenu) return;
   ganttColorTaskIndex = taskIndex;
   const current = normalizeGanttColor(entry.task.ganttColor);
-  ganttColorMenu.innerHTML = GANTT_COLORS.map((color) => `
+  const swatches = GANTT_COLORS.map((color) => `
     <button
       type="button"
       class="gantt-color-swatch${color.id === current ? ' gantt-color-swatch--current' : ''}"
@@ -6338,6 +7063,10 @@ function showGanttColorMenu(taskIndex, x, y) {
       aria-label="${color.name}"
     ></button>
   `).join('');
+  ganttColorMenu.innerHTML = `
+    <div class="gantt-color-swatches">${swatches}</div>
+    <button type="button" class="gantt-color-menu-delete" data-gantt-delete>Delete task</button>
+  `;
   ganttColorMenu.classList.remove('hidden');
   ganttColorMenu.style.left = '0px';
   ganttColorMenu.style.top = '0px';
@@ -6367,10 +7096,55 @@ function onGanttContextMenu(e) {
 }
 
 function onGanttColorMenuClick(e) {
+  if (e.target.closest('[data-gantt-delete]')) {
+    e.stopPropagation();
+    deleteGanttTask();
+    return;
+  }
   const swatch = e.target.closest('[data-gantt-color]');
   if (!swatch) return;
   e.stopPropagation();
   setGanttTaskColor(swatch.dataset.ganttColor);
+}
+
+function deleteGanttTask() {
+  const entry = ganttEntryByIndex(ganttColorTaskIndex);
+  hideGanttColorMenu();
+  if (!entry || !ganttTarget || entry.task.freeTime) return;
+  const task = entry.task;
+  const listId = ganttTarget.kind === 'planned' ? listIdForSession(ganttTarget.sessionId) : 'session';
+  const index = getTasksForList(listId).indexOf(task);
+  if (index < 0) return;
+  const removingCurrent = listId === 'session' && state.sessionTasks[state.focusTaskIndex] === task;
+  const keptCurrent = removingCurrent ? null : state.sessionTasks[state.focusTaskIndex];
+  const wasRunning = removingCurrent && state.isRunning && !(isPomodoroBreakActive() && pomodoroBreakPausesTask());
+  void (async () => {
+    await cleanupTaskAttachments(task);
+    const liveIndex = getTasksForList(listId).indexOf(task);
+    if (liveIndex < 0) return;
+    getTasksForList(listId).splice(liveIndex, 1);
+    state.selectedTasks.delete(task);
+    if (listId === 'session') {
+      syncFreeTimeTasks();
+      if (keptCurrent && state.sessionTasks.includes(keptCurrent) && !keptCurrent.completed) {
+        state.focusTaskIndex = state.sessionTasks.indexOf(keptCurrent);
+      } else {
+        const clockIndex = scheduleClockFocusIndex();
+        state.focusTaskIndex = clockIndex >= 0 ? clockIndex : getNextFocusTaskIndex();
+        const next = state.sessionTasks[state.focusTaskIndex];
+        if (next) restoreTaskTimerFromTask(next);
+        else resetTaskTimerState();
+        if (wasRunning && next && state.sessionTasks[state.focusTaskIndex] === next && !state.limitExpired) {
+          state.isRunning = true;
+          state.sessionStartMs = Date.now() - (state.elapsedMs || 0);
+        }
+      }
+    }
+    persist();
+    renderGanttChart();
+    if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
+    else renderEditView();
+  })();
 }
 
 function onGanttColorMenuDismiss(e) {
@@ -6814,13 +7588,13 @@ function isUndoRedoShortcutBlocked() {
 }
 
 function handleUndoRedoShortcuts(e) {
-  if (!e.metaKey && !e.ctrlKey) return;
-  if (e.key.toLowerCase() !== 'z') return;
+  if (isShortcutRecording()) return;
   if (isUndoRedoShortcutBlocked()) return;
+  if (!matchesShortcut(e, 'redo') && !matchesShortcut(e, 'undo')) return;
 
   e.preventDefault();
   e.stopPropagation();
-  if (e.shiftKey) redoLastAction();
+  if (matchesShortcut(e, 'redo')) redoLastAction();
   else undoLastAction();
 }
 
@@ -7036,6 +7810,7 @@ function showView(mode) {
     clearTimerBarHideTimeout();
     dismissTimerBarHideNotice();
     setTimerBarHideShortcut(false);
+    syncDesignSprintPauseBorder();
     if (state.timerBarSize === 'hidden') {
       state.timerBarSize = state.timerBarSizeBeforeHide || 'normal';
       window.slashIt.showFocusWindow();
@@ -9328,7 +10103,11 @@ function isTaskOvertimeActive() {
 
 function getTaskDisplayMs(task) {
   if (!task) return state.elapsedMs;
-  return getTaskDisplayMsForElapsed(task, state.elapsedMs, isTaskOvertimeActive());
+  const displayMs = getTaskDisplayMsForElapsed(task, state.elapsedMs, isTaskOvertimeActive());
+  if (isTaskOvertimeActive() || !task.limitMs) return displayMs;
+  const untilEnd = msUntilScheduledEnd(task);
+  if (untilEnd == null) return displayMs;
+  return Math.min(displayMs, Math.max(0, untilEnd));
 }
 
 function getTaskDisplayMsForElapsed(task, elapsedMs, overtimeActive) {
@@ -9361,6 +10140,7 @@ function isTimerDisplayExpired() {
 }
 
 function updateTimerDisplay() {
+  alignSprintToScheduleClock();
   if (state.timerView === 'earnings' && !canShowEarningsView()) {
     state.timerView = 'session';
   }
@@ -10451,24 +11231,21 @@ function setupSessionAddTask(block, session) {
   form.addEventListener('submit', (e) => e.preventDefault());
 
   form.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.code !== 'NumpadEnter') return;
+    if (matchesShortcut(e, 'sendAllToQueue') || matchesShortcut(e, 'startSession')) return;
 
-    const meta = e.metaKey || e.ctrlKey || e.getModifierState('Meta') || e.getModifierState('Control');
-    const shift = e.shiftKey || e.getModifierState('Shift');
-    if (shift && meta) return;
-    if (shift && !meta) return;
-
-    if (isSlashInput(textInput.value)) {
-      e.preventDefault();
-      e.stopPropagation();
-      applyTemplateFromInput(textInput, session.id, { toQueue: meta });
-      return;
-    }
+    const toQueue = matchesShortcut(e, 'addToQueue');
+    const add = matchesShortcut(e, 'addTask');
+    if (!toQueue && !add) return;
 
     e.preventDefault();
     e.stopPropagation();
 
-    if (meta) {
+    if (isSlashInput(textInput.value)) {
+      applyTemplateFromInput(textInput, session.id, { toQueue });
+      return;
+    }
+
+    if (toQueue) {
       submitPlannedTaskToQueue(session.id, textInput.value, limitInput.value);
       return;
     }
@@ -10494,11 +11271,10 @@ function setupSessionAddTask(block, session) {
         moveTemplateAutocompleteHighlight(-1);
         return;
       }
-      if (e.key === 'Enter' || e.code === 'NumpadEnter') {
-        const meta = e.metaKey || e.ctrlKey || e.getModifierState('Meta') || e.getModifierState('Control');
+      if (e.key === 'Enter' || e.code === 'NumpadEnter' || matchesShortcut(e, 'addTask') || matchesShortcut(e, 'addToQueue')) {
         e.preventDefault();
         e.stopPropagation();
-        applyTemplateFromInput(textInput, session.id, { toQueue: meta });
+        applyTemplateFromInput(textInput, session.id, { toQueue: matchesShortcut(e, 'addToQueue') });
         return;
       }
     }
@@ -11056,13 +11832,13 @@ const TUTORIAL_STEPS = [
     id: 'new-task',
     selector: '[data-tutorial="new-task"]',
     title: 'Capture tasks FAST',
-    body: 'Click <strong>+ NEW TASK</strong>, type what you need to do, optionally add a time cap like <strong>20m</strong> — or use natural language right in the task name, like <strong>Write proposal for 45 minutes</strong>. Then smash <strong>Enter</strong>. Pro move: type <strong>/</strong> for templates, or <strong>⌘ Enter</strong> to send the task straight into the Queue!',
+    body: () => `Click <strong>+ NEW TASK</strong>, type what you need to do, optionally add a time cap like <strong>20m</strong> — or use natural language right in the task name, like <strong>Write proposal for 45 minutes</strong>. Then smash <strong>${escapeHtml(shortcutLabel('addTask'))}</strong>. Pro move: type <strong>${escapeHtml(shortcutLabel('templateTrigger'))}</strong> for templates, or <strong>${escapeHtml(shortcutLabel('addToQueue'))}</strong> to send the task straight into the Queue!`,
   },
   {
     id: 'send-all-queue',
     selector: '[data-tutorial="send-all-queue"]',
     title: 'Bulk or cherry-pick — your call!',
-    body: 'Ready to load up the Queue? Hit the <strong>→</strong> on a session header to move <strong>ALL</strong> its tasks at once (<strong>⌘ ⇧ Enter</strong> works too!). Only want one? Click the <strong>→</strong> on any individual task instead. Bulk blast or surgical strike — you pick.',
+    body: () => `Ready to load up the Queue? Hit the <strong>→</strong> on a session header to move <strong>ALL</strong> its tasks at once (<strong>${escapeHtml(shortcutLabel('sendAllToQueue'))}</strong> works too!). Only want one? Click the <strong>→</strong> on any individual task instead. Bulk blast or surgical strike — you pick.`,
   },
   {
     id: 'billable',
@@ -11087,7 +11863,7 @@ const TUTORIAL_STEPS = [
     id: 'start-session',
     selector: '[data-tutorial="start-session"]',
     title: 'GO TIME — Start Session',
-    body: 'Queue locked in? Hit <strong>Start Session</strong> (or <strong>⇧ Enter</strong>) and watch the timer bar take over. One task at a time. Pure focus. Let\'s slash it!',
+    body: () => `Queue locked in? Hit <strong>Start Session</strong> (or <strong>${escapeHtml(shortcutLabel('startSession'))}</strong>) and watch the timer bar take over. One task at a time. Pure focus. Let's slash it!`,
   },
   {
     id: 'clear-tasks',
@@ -11236,7 +12012,7 @@ function showTutorialTooltip(stepId, anchorX, anchorY) {
   tutorialActiveStepId = stepId;
   tutorialVisitedSteps.add(stepId);
   tutorialTooltipTitle.textContent = step.title;
-  tutorialTooltipBody.innerHTML = step.body;
+  tutorialTooltipBody.innerHTML = typeof step.body === 'function' ? step.body() : step.body;
   positionTutorialTooltip(anchorX, anchorY);
   tutorialDots.querySelectorAll('.tutorial-arrow').forEach((arrow) => {
     arrow.classList.toggle('tutorial-arrow--visited', tutorialVisitedSteps.has(arrow.dataset.tutorialStep));
@@ -11306,10 +12082,12 @@ function startTutorial() {
 
 function openShortcutsModal() {
   hideSettingsMenu();
+  renderShortcutsList();
   shortcutsModal.classList.remove('hidden');
 }
 
 function closeShortcutsModal() {
+  cancelShortcutRecording();
   shortcutsModal.classList.add('hidden');
 }
 
@@ -14381,13 +15159,10 @@ function isEditShortcutBlocked() {
 }
 
 function handleEditModeEnterShortcuts(e) {
+  if (isShortcutRecording()) return;
   if (state.mode !== 'edit') return;
-  if (e.key !== 'Enter' && e.code !== 'NumpadEnter') return;
 
-  const meta = e.metaKey || e.ctrlKey || e.getModifierState('Meta') || e.getModifierState('Control');
-  const shift = e.shiftKey || e.getModifierState('Shift');
-
-  if (meta && shift) {
+  if (matchesShortcut(e, 'sendAllToQueue')) {
     if (isEditShortcutBlocked()) return;
 
     const sessionId = getFocusedAddSessionId();
@@ -14400,7 +15175,7 @@ function handleEditModeEnterShortcuts(e) {
     return;
   }
 
-  if (shift && !meta) {
+  if (matchesShortcut(e, 'startSession')) {
     if (isEditShortcutBlocked()) return;
     if (startBtn.disabled) return;
 
@@ -14411,20 +15186,18 @@ function handleEditModeEnterShortcuts(e) {
 }
 
 function handleEditModeShortcuts(e) {
+  if (isShortcutRecording()) return;
   if (state.mode !== 'edit') return;
   if (isEditShortcutBlocked()) return;
 
-  const meta = e.metaKey || e.ctrlKey || e.getModifierState('Meta') || e.getModifierState('Control');
-  const key = e.key.toLowerCase();
-
-  if (meta && !e.shiftKey && !e.altKey && key === 'n') {
+  if (matchesShortcut(e, 'newSession')) {
     e.preventDefault();
     e.stopPropagation();
     createPlannedSession();
     return;
   }
 
-  if (!meta && !e.shiftKey && !e.altKey && key === 'q') {
+  if (matchesShortcut(e, 'quickStart')) {
     if (isTaskInputFocused()) return;
     if (!isLabsFeatureEnabled('quickStart')) return;
 
@@ -14480,6 +15253,7 @@ function removeSelectedTasks() {
 }
 
 function renderFocusView() {
+  alignSprintToScheduleClock();
   const current = getCurrentTask();
 
   if (!current) {
@@ -14521,7 +15295,7 @@ function handleLimitExpired() {
     closeDesignSprintTimeModal();
     closeDesignSprintActionsModal();
     resetDesignSprintWrapUpTaskFlags();
-    completeCurrentTask();
+    completeCurrentTask({ fromExpiry: true });
     persist();
     return;
   }
@@ -14534,8 +15308,12 @@ function handleLimitExpired() {
 }
 
 function checkLimitExpiry() {
+  if (isEarlyFinishModalOpen()) return;
   const current = getCurrentTask();
-  if (current?.limitMs && !isTaskOvertimeActive() && state.elapsedMs >= current.limitMs) {
+  if (!current?.limitMs || isTaskOvertimeActive()) return;
+  const untilEnd = msUntilScheduledEnd(current);
+  const deadlineReached = untilEnd != null && untilEnd <= 0;
+  if (deadlineReached || state.elapsedMs >= current.limitMs) {
     handleLimitExpired();
   }
 }
@@ -14765,8 +15543,47 @@ function closePomodoroModal() {
   pomodoroModal?.classList.add('hidden');
 }
 
+let scheduleDeadlineTimer = null;
+
+function clearScheduleDeadlineClock() {
+  if (!scheduleDeadlineTimer) return;
+  clearInterval(scheduleDeadlineTimer);
+  scheduleDeadlineTimer = null;
+}
+
+function syncScheduleDeadlineClock() {
+  const task = state.mode === 'focus' ? getCurrentTask() : null;
+  const shouldTick = !!(
+    task
+    && task.windowStartMinutes != null
+    && task.limitMs > 0
+    && !state.isRunning
+    && !state.limitExpired
+  );
+  if (!shouldTick) {
+    clearScheduleDeadlineClock();
+    return;
+  }
+  if (scheduleDeadlineTimer) return;
+  scheduleDeadlineTimer = setInterval(() => {
+    if (state.isRunning || state.mode !== 'focus' || state.limitExpired) {
+      clearScheduleDeadlineClock();
+      return;
+    }
+    updateTimerDisplay();
+    checkLimitExpiry();
+  }, 250);
+}
+
 function startTimer() {
+  clearScheduleDeadlineClock();
   if (state.isRunning) return;
+  const pending = getCurrentTask();
+  const untilEnd = pending ? msUntilScheduledEnd(pending) : null;
+  if (pending?.limitMs && !isTaskOvertimeActive() && untilEnd != null && untilEnd <= 0) {
+    handleLimitExpired();
+    return;
+  }
   state.isRunning = true;
   if (isPomodoroBreakActive()) {
     if (pomodoroBreakPausesTask()) state.sessionStartMs = null;
@@ -14786,6 +15603,9 @@ function startTimer() {
       if (!pomodoroBreakPausesTask() && state.sessionStartMs) {
         state.elapsedMs = Date.now() - state.sessionStartMs;
         checkDesignSprintTimerMilestones();
+        checkLimitExpiry();
+        if (state.timerInterval !== interval) return;
+      } else if (pomodoroBreakPausesTask()) {
         checkLimitExpiry();
         if (state.timerInterval !== interval) return;
       }
@@ -14820,6 +15640,7 @@ function startTimer() {
   }, 250);
   updateTimerDisplay();
   persist();
+  syncScheduleDeadlineClock();
 }
 
 function stopTimer() {
@@ -14836,6 +15657,7 @@ function stopTimer() {
   }
   updateTimerDisplay();
   persist();
+  syncScheduleDeadlineClock();
 }
 
 function toggleTimerView() {
@@ -14856,13 +15678,139 @@ function toggleTimer() {
   else startTimer();
 }
 
-function completeCurrentTask() {
+function minutesSinceMidnight(now = Date.now()) {
+  const date = new Date(now);
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+function msUntilScheduledStart(task, now = Date.now()) {
+  if (task?.windowStartMinutes == null) return null;
+  if (taskWindowContainsNow(task, now)) return 0;
+  const date = new Date(now);
+  const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const start = task.windowStartMinutes * 60 * 1000;
+  const nowMs = now - midnight;
+  if (nowMs >= start) return null;
+  return start - nowMs;
+}
+
+function findLaterScheduledTask(task, now = Date.now()) {
+  if (task?.windowStartMinutes == null) return null;
+  let best = null;
+  let bestUntil = Infinity;
+  state.sessionTasks.forEach((item) => {
+    if (!item || item === task || item.completed || item.skipped || item.freeTime) return;
+    if (item.windowStartMinutes == null || !(item.limitMs > 0)) return;
+    if (item.windowStartMinutes <= task.windowStartMinutes) return;
+    const until = msUntilScheduledStart(item, now);
+    if (until == null || until < 60000) return;
+    if (until < bestUntil) {
+      bestUntil = until;
+      best = item;
+    }
+  });
+  return best;
+}
+
+function shouldOfferEarlyFinish(task) {
+  if (!isDesignSprintFocus() || !isLabsFeatureEnabled('scheduler')) return false;
+  if (!task || task.freeTime || task.completed || task.skipped) return false;
+  if (task.windowStartMinutes == null || !(task.limitMs > 0)) return false;
+  if (isTaskOvertimeActive()) return false;
+  const untilEnd = msUntilScheduledEnd(task);
+  if (untilEnd != null && untilEnd <= 0) return false;
+  if (state.elapsedMs >= task.limitMs) return false;
+  return !!findLaterScheduledTask(task);
+}
+
+function shortenScheduledTaskToNow(task, now = Date.now()) {
+  if (task?.windowStartMinutes == null || !(task.limitMs > 0)) return;
+  const nowMinutes = minutesSinceMidnight(now);
+  const original = Math.max(1, Math.round(task.limitMs / 60000));
+  if (nowMinutes <= task.windowStartMinutes) {
+    task.windowStartMinutes = nowMinutes > 0 ? nowMinutes - 1 : 0;
+    task.limitMs = 60000;
+    return;
+  }
+  const span = nowMinutes - task.windowStartMinutes;
+  if (span > original) return;
+  task.limitMs = Math.max(1, span) * 60000;
+}
+
+function skipFreeTimeBefore(nextTask) {
+  if (!nextTask || nextTask.windowStartMinutes == null) return;
+  state.sessionTasks.forEach((task) => {
+    if (!task?.freeTime || task.completed || task === nextTask) return;
+    if (task.windowStartMinutes == null) return;
+    if (task.windowStartMinutes < nextTask.windowStartMinutes) task.skipped = true;
+  });
+}
+
+function freeTimeHoldingNow(now = Date.now()) {
+  return state.sessionTasks.find((task) => (
+    task?.freeTime && !task.completed && !task.skipped && taskWindowContainsNow(task, now)
+  )) || null;
+}
+
+let earlyFinishNextTask = null;
+
+function isEarlyFinishModalOpen() {
+  return !!(earlyFinishModal && !earlyFinishModal.classList.contains('hidden'));
+}
+
+function openEarlyFinishModal(task) {
+  const next = findLaterScheduledTask(task);
+  if (!next || !earlyFinishModal || !earlyFinishMessage) return;
+  earlyFinishNextTask = next;
+  closeDesignSprintActionsModal();
+  const name = (next.text || 'Next task').trim() || 'Next task';
+  earlyFinishMessage.textContent = `${name} starts at ${formatClockMinutes(next.windowStartMinutes)}.`;
+  earlyFinishModal.classList.remove('hidden');
+  document.body.classList.add('design-sprint-early-finish-open');
+  closeDesignSprintTimeModal();
+  hideDesignSprintWrapUpToast();
+  if (state.isRunning) stopTimer();
+  scheduleFocusDimensionsUpdate();
+  syncDesignSprintInteraction();
+  syncDesignSprintPauseBorder();
+  requestAnimationFrame(() => earlyFinishNextBtn?.focus());
+}
+
+function closeEarlyFinishModal() {
+  const wasOpen = isEarlyFinishModalOpen() || document.body.classList.contains('design-sprint-early-finish-open');
+  earlyFinishModal?.classList.add('hidden');
+  document.body.classList.remove('design-sprint-early-finish-open');
+  earlyFinishNextTask = null;
+  if (!wasOpen) return;
+  scheduleFocusDimensionsUpdate();
+  syncDesignSprintInteraction();
+  syncDesignSprintPauseBorder();
+}
+
+function confirmEarlyFinishNext() {
+  const next = earlyFinishNextTask;
+  if (!next) return;
+  completeCurrentTask({ fromExpiry: true, nextTask: next });
+}
+
+function confirmEarlyFinishFreeTime() {
+  completeCurrentTask({ fromExpiry: true, holdFreeTime: true });
+}
+
+function completeCurrentTask({ fromExpiry = false, nextTask = null, holdFreeTime = false } = {}) {
   if (isPomodoroBreakActive() && pomodoroBreakPausesTask()) return;
+  if (isEarlyFinishModalOpen() && !fromExpiry && !nextTask && !holdFreeTime) return;
   const taskIndex = getFocusTaskIndex();
   if (taskIndex < 0) return;
+  const finishing = state.sessionTasks[taskIndex];
+  if (!fromExpiry && !nextTask && !holdFreeTime && shouldOfferEarlyFinish(finishing)) {
+    openEarlyFinishModal(finishing);
+    return;
+  }
 
   closeDesignSprintTimeModal();
   resetDesignSprintWrapUpTaskFlags();
+  closeEarlyFinishModal();
 
   const completedElapsedMs = state.elapsedMs;
 
@@ -14887,15 +15835,52 @@ function completeCurrentTask() {
   state.totalSessionMs += completedElapsedMs;
   playCompleteSound();
 
-  state.focusTaskIndex = getNextFocusTaskIndex();
-  const next = state.focusTaskIndex >= 0 ? state.sessionTasks[state.focusTaskIndex] : null;
+  let next = null;
+  if (holdFreeTime) {
+    shortenScheduledTaskToNow(completedTask);
+    syncFreeTimeTasks();
+    next = freeTimeHoldingNow();
+  } else if (nextTask && state.sessionTasks.includes(nextTask) && !nextTask.completed) {
+    skipFreeTimeBefore(nextTask);
+    next = nextTask;
+    next.startedEarly = true;
+  }
+
+  if (!next) {
+    state.focusTaskIndex = getNextFocusTaskIndex();
+    next = state.focusTaskIndex >= 0 ? state.sessionTasks[state.focusTaskIndex] : null;
+  } else {
+    state.focusTaskIndex = state.sessionTasks.indexOf(next);
+  }
+
   if (next) startNextTaskFresh(next);
   else resetTaskTimerState();
+  if (next?.startedEarly) next.startedEarly = true;
 
   persist();
   renderFocusView();
 
   if (next) startTimer();
+}
+
+function restartCurrentTask() {
+  const task = getCurrentTask();
+  if (!task || task.completed) return;
+
+  closeDesignSprintTimeModal();
+  resetDesignSprintWrapUpTaskFlags();
+
+  task.elapsedMs = 0;
+  task.taskOvertimeMode = false;
+  state.elapsedMs = 0;
+  state.taskOvertimeMode = false;
+
+  const taskClockRunning = state.isRunning && !(isPomodoroBreakActive() && pomodoroBreakPausesTask());
+  if (taskClockRunning) state.sessionStartMs = Date.now();
+
+  clearTaskAlertAndOvertimeState();
+  persist();
+  updateTimerDisplay();
 }
 
 function skipCurrentTask() {
@@ -15021,7 +16006,18 @@ function makeFreeTimeTask(minutes, start, neighbor) {
   return task;
 }
 
-function withFreeTimeGaps(group) {
+function takeMatchingFreeTime(existingFree, minutes, start) {
+  const clock = ((start % 1440) + 1440) % 1440;
+  const index = existingFree.findIndex((task) => (
+    task.windowStartMinutes === clock && taskDurationMinutes(task) === minutes
+  ));
+  if (index < 0) return null;
+  const task = existingFree.splice(index, 1)[0];
+  task.skipped = false;
+  return task;
+}
+
+function withFreeTimeGaps(group, existingFree = []) {
   const placed = group.filter((task) => task.limitMs > 0 && task.windowStartMinutes != null);
   const placedSet = new Set(placed);
   const others = group.filter((task) => !placedSet.has(task));
@@ -15034,7 +16030,10 @@ function withFreeTimeGaps(group) {
       const prev = ordered[index - 1];
       const prevEnd = prev.windowStartMinutes + taskDurationMinutes(prev);
       const gap = task.windowStartMinutes - prevEnd;
-      if (gap >= 1) result.push(makeFreeTimeTask(gap, prevEnd, task));
+      if (gap >= 1) {
+        const reused = takeMatchingFreeTime(existingFree, gap, prevEnd);
+        result.push(reused || makeFreeTimeTask(gap, prevEnd, task));
+      }
     }
     result.push(task);
   });
@@ -15044,6 +16043,7 @@ function withFreeTimeGaps(group) {
 
 function syncFreeTimeTasks() {
   if (!sprintUsesScheduleGaps()) return false;
+  const existingFree = state.sessionTasks.filter((task) => task.freeTime && !task.completed);
   const kept = state.sessionTasks.filter((task) => !(task.freeTime && !task.completed));
   const next = [];
   let index = 0;
@@ -15054,7 +16054,7 @@ function syncFreeTimeTasks() {
       group.push(kept[index]);
       index += 1;
     }
-    next.push(...withFreeTimeGaps(group));
+    next.push(...withFreeTimeGaps(group, existingFree));
   }
   const same = next.length === state.sessionTasks.length
     && next.every((task, itemIndex) => task === state.sessionTasks[itemIndex]);
@@ -15091,9 +16091,92 @@ function beginFreshSession() {
   state.limitExpired = false;
   setExpiredUI(false);
   state.isRunning = false;
-  state.focusTaskIndex = getNextFocusTaskIndex();
+  const clockIndex = sprintUsesScheduleGaps() ? scheduleClockFocusIndex() : -1;
+  state.focusTaskIndex = clockIndex >= 0 ? clockIndex : getNextFocusTaskIndex();
   if (inserted) persist({ skipUndoCheckpoint: true });
   enterFocusMode();
+}
+
+function scheduleClockFocusIndex(now = Date.now()) {
+  let match = -1;
+  state.sessionTasks.forEach((task, index) => {
+    if (!task || task.completed || task.skipped) return;
+    if (!taskWindowContainsNow(task, now)) return;
+    if (match < 0 || (state.sessionTasks[match].freeTime && !task.freeTime)) match = index;
+  });
+  return match;
+}
+
+let aligningSprintClock = false;
+
+function alignSprintToScheduleClock({ sync = false } = {}) {
+  if (aligningSprintClock) return false;
+  if (!isDesignSprintFocus() || !sprintUsesScheduleGaps() || sprintSchedulerOpen) return false;
+  if (isPomodoroBreakActive() || isTaskOvertimeActive() || isEarlyFinishModalOpen()) return false;
+  const previous = state.sessionTasks[state.focusTaskIndex];
+  if (previous && !previous.completed && previous.limitMs && msUntilScheduledEnd(previous) === 0) return false;
+  aligningSprintClock = true;
+  try {
+    const inserted = sync ? syncFreeTimeTasks() : false;
+    const index = scheduleClockFocusIndex();
+    const still = previous && state.sessionTasks.includes(previous) ? state.sessionTasks.indexOf(previous) : -1;
+    if (previous?.startedEarly && still >= 0 && !previous.completed) {
+      if (taskWindowContainsNow(previous)) {
+        previous.startedEarly = false;
+      } else if (msUntilScheduledEnd(previous) !== 0) {
+        skipFreeTimeBefore(previous);
+        state.focusTaskIndex = still;
+        if (inserted) {
+          persist({ skipUndoCheckpoint: true });
+          renderDesignSprintBar();
+        }
+        return inserted;
+      }
+    }
+    if (index < 0) {
+      if (still >= 0) state.focusTaskIndex = still;
+      if (inserted) {
+        persist({ skipUndoCheckpoint: true });
+        renderDesignSprintBar();
+      }
+      return inserted;
+    }
+    const next = state.sessionTasks[index];
+    if (next === previous) {
+      state.focusTaskIndex = index;
+      if (inserted) {
+        persist({ skipUndoCheckpoint: true });
+        renderDesignSprintBar();
+      }
+      return inserted;
+    }
+    if (previous && previous.windowStartMinutes == null) {
+      if (still >= 0) state.focusTaskIndex = still;
+      if (inserted) {
+        persist({ skipUndoCheckpoint: true });
+        renderDesignSprintBar();
+      }
+      return inserted;
+    }
+    if (previous && !previous.completed) {
+      previous.elapsedMs = state.elapsedMs;
+      previous.taskOvertimeMode = !!state.taskOvertimeMode;
+    }
+    const wasRunning = state.isRunning && !(isPomodoroBreakActive() && pomodoroBreakPausesTask());
+    state.focusTaskIndex = index;
+    restoreTaskTimerFromTask(next);
+    const landed = state.sessionTasks[state.focusTaskIndex];
+    if (wasRunning && landed === next && !state.limitExpired) {
+      state.isRunning = true;
+      state.sessionStartMs = Date.now() - (state.elapsedMs || 0);
+    }
+    if (currentTaskEl && landed) currentTaskEl.textContent = (landed.text || '').toUpperCase();
+    renderDesignSprintBar();
+    persist({ skipUndoCheckpoint: true });
+    return true;
+  } finally {
+    aligningSprintClock = false;
+  }
 }
 
 function firstScheduledFocusIndex() {
@@ -15130,8 +16213,19 @@ function resumeSession() {
         }
       });
     }
-    const scheduledIndex = firstScheduledFocusIndex();
-    state.focusTaskIndex = scheduledIndex >= 0 ? scheduledIndex : getNextFocusTaskIndex();
+    const keepEarlyStart = resumeTask?.startedEarly
+      && !resumeTask.completed
+      && state.sessionTasks.includes(resumeTask)
+      && !taskWindowContainsNow(resumeTask)
+      && msUntilScheduledEnd(resumeTask) !== 0;
+    if (keepEarlyStart) {
+      skipFreeTimeBefore(resumeTask);
+      state.focusTaskIndex = state.sessionTasks.indexOf(resumeTask);
+    } else {
+      const clockIndex = scheduleClockFocusIndex();
+      const scheduledIndex = clockIndex >= 0 ? clockIndex : firstScheduledFocusIndex();
+      state.focusTaskIndex = scheduledIndex >= 0 ? scheduledIndex : getNextFocusTaskIndex();
+    }
   } else if (resumeTask && !resumeTask.freeTime && state.sessionTasks.includes(resumeTask) && !resumeTask.completed) {
     state.focusTaskIndex = state.sessionTasks.indexOf(resumeTask);
   } else if (!state.sessionTasks[state.focusTaskIndex] || state.sessionTasks[state.focusTaskIndex].completed || resumeTask?.freeTime) {
@@ -15234,6 +16328,11 @@ startBtn.addEventListener('click', startSlashing);
 designSprintToggleBtn?.addEventListener('click', toggleDesignSprintEnabled);
 designSprintTrack?.addEventListener('click', handleDesignSprintTrackClick);
 designSprintTrack?.addEventListener('keydown', handleDesignSprintTrackKeydown);
+designSprintRestartBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  closeDesignSprintActionsModal();
+  restartCurrentTask();
+});
 designSprintPauseBtn?.addEventListener('click', (event) => {
   event.stopPropagation();
   syncDesignSprintTaskMenuContent();
@@ -15244,6 +16343,14 @@ designSprintCompleteBtn?.addEventListener('click', (event) => {
   event.stopPropagation();
   closeDesignSprintActionsModal();
   completeCurrentTask();
+});
+earlyFinishNextBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  confirmEarlyFinishNext();
+});
+earlyFinishFreeBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  confirmEarlyFinishFreeTime();
 });
 designSprintExtendBtn?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -15287,6 +16394,10 @@ designSprintEditBtn?.addEventListener('click', (event) => {
   event.stopPropagation();
   closeDesignSprintActionsModal();
   backToEdit();
+});
+designSprintSchedulerBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  openSchedulerFromSprint();
 });
 designSprintWrapUpToast?.querySelector('.design-sprint-wrap-up-toast-message')?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -15340,8 +16451,7 @@ designSprintShowProgressBtn?.addEventListener('click', (event) => {
 });
 designSprintDashboardBtn?.addEventListener('click', (event) => {
   event.stopPropagation();
-  closeDesignSprintActionsModal();
-  backToEdit();
+  goToDashboardFromSprint();
 });
 designSprintTaskMenu?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -15355,6 +16465,19 @@ window.addEventListener('resize', () => {
   }
 });
 
+document.addEventListener('keydown', (event) => {
+  if (isShortcutRecording() || !isDesignSprintFocus()) return;
+  if (sprintSchedulerOpen || isDesignSprintShortcutModalOpen() || isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+  const direction = matchesShortcut(event, 'sprintPrevTask')
+    ? -1
+    : matchesShortcut(event, 'sprintNextTask')
+      ? 1
+      : 0;
+  if (!direction) return;
+  event.preventDefault();
+  event.stopPropagation();
+  handleDesignSprintTaskShortcut(direction);
+}, true);
 document.addEventListener('keydown', handleUndoRedoShortcuts, true);
 document.addEventListener('keydown', handleEditModeEnterShortcuts, true);
 document.addEventListener('keydown', handleEditModeShortcuts, true);
@@ -15402,6 +16525,7 @@ settingsTutorialBtn.addEventListener('click', startTutorial);
 settingsOnboardingBtn?.addEventListener('click', () => openOnboarding('settings'));
 settingsSoundEffectsBtn.addEventListener('click', toggleSoundEffects);
 shortcutsCloseBtn.addEventListener('click', closeShortcutsModal);
+shortcutsResetBtn?.addEventListener('click', resetShortcutsToDefaults);
 dataCloseBtn.addEventListener('click', closeDataModal);
 invoiceSettingsDoneBtn.addEventListener('click', saveInvoiceSettingsModal);
 invoiceSettingsCancelBtn.addEventListener('click', closeInvoiceSettingsModal);
@@ -15591,7 +16715,12 @@ window.slashIt.onFlushTimerProgress(() => {
 });
 window.slashIt.onOpenWhatsNew(() => openWhatsNewModal());
 window.slashIt.onDesignSprintShortcut(() => handleDesignSprintShortcut());
+window.slashIt.onDesignSprintSchedulerShortcut(() => handleDesignSprintSchedulerShortcut());
+window.slashIt.onDesignSprintPauseShortcut(() => handleDesignSprintPauseShortcut());
+window.slashIt.onDesignSprintTaskShortcut((direction) => handleDesignSprintTaskShortcut(direction));
 window.slashIt.onDesignSprintFullscreenShortcut(() => handleDesignSprintFullscreenShortcut());
+window.slashIt.onDesignSprintDashboardShortcut(() => handleDesignSprintDashboardShortcut());
+window.slashIt.onDesignSprintCompleteShortcut(() => handleDesignSprintCompleteShortcut());
 window.slashIt.onUpdateInstallPending(() => {
   if (!whatsNewModal.classList.contains('hidden')) {
     dismissWhatsNewModalWithoutSaving();
@@ -15869,8 +16998,13 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (isShortcutRecording()) return;
 
   if (e.key === 'Escape') {
+    if (isEarlyFinishModalOpen()) {
+      e.preventDefault();
+      return;
+    }
     if (isOnboardingOpen()) {
       e.preventDefault();
       if (onboardingStepIndex > 0) backOnboarding();
@@ -16036,7 +17170,7 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (state.mode !== 'edit') return;
-  if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+  if (!matchesShortcut(e, 'deleteSelected')) return;
   if (isTaskInputFocused()) return;
   if (isTaskDetailModalOpen()) return;
   if (state.selectedTasks.size === 0) return;
@@ -16119,18 +17253,28 @@ sessionDrawerAddForm?.addEventListener('keydown', (e) => {
     closeFullscreenDrawerAddForm();
     return;
   }
-  if (e.key !== 'Enter' && e.code !== 'NumpadEnter') return;
+  if (!matchesShortcut(e, 'addTask')) return;
   e.preventDefault();
   e.stopPropagation();
   submitFullscreenDrawerAddTask();
 });
 sessionDrawerAddForm?.addEventListener('submit', (e) => {
   e.preventDefault();
-  submitFullscreenDrawerAddTask();
+  const binding = getShortcutBinding('addTask');
+  const bareEnter = binding
+    && binding.key === 'Enter'
+    && !binding.command
+    && !binding.meta
+    && !binding.ctrl
+    && !binding.shift
+    && !binding.alt;
+  if (bareEnter) submitFullscreenDrawerAddTask();
 });
 completeBtn.addEventListener('click', completeCurrentTask);
 skipBtn.addEventListener('click', skipCurrentTask);
+restartTaskBtn?.addEventListener('click', restartCurrentTask);
 expiredCompleteBtn.addEventListener('click', completeCurrentTask);
+expiredRestartBtn?.addEventListener('click', restartCurrentTask);
 extendBtn.addEventListener('click', extendTime);
 extendConfirmBtn.addEventListener('click', confirmExtend);
 extendCancelBtn.addEventListener('click', hideExtendPanel);
@@ -16738,15 +17882,18 @@ function dismissAppPreloader() {
 }
 
 async function init() {
+  const sprintShortcutsReady = pushSprintShortcutConfig({ suspended: false });
   const initStartedAt = performance.now();
   const [saved, cachedLicense] = await Promise.all([
     window.slashIt.loadData(),
     window.slashIt.license.getCachedStatus(),
+    sprintShortcutsReady,
   ]);
   applyLicenseStatus(cachedLicense);
   applySavedData(saved);
   const launchMode = saved.mode;
   routeToSavedMode(saved);
+  updateShortcutSurfaces();
   isInitializing = false;
 
   if (launchMode === 'focus' && saved.designSprintMode && state.mode === 'edit') {

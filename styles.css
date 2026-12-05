@@ -819,14 +819,25 @@ body.mode-edit #edit-view.view {
 }
 
 .shortcuts-modal-card {
-  width: min(420px, calc(100% - 48px));
+  width: min(560px, calc(100% - 48px));
+}
+
+.shortcuts-modal-hint {
+  margin: 0 0 calc(16px * var(--edit-scale));
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: calc(18px * var(--edit-scale));
+  color: var(--text-secondary);
 }
 
 .shortcuts-list {
   display: flex;
   flex-direction: column;
   gap: calc(10px * var(--edit-scale));
+  max-height: min(62vh, 560px);
   margin-bottom: calc(24px * var(--edit-scale));
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .shortcuts-row {
@@ -863,6 +874,32 @@ body.mode-edit #edit-view.view {
   text-transform: uppercase;
   color: var(--text);
   white-space: nowrap;
+}
+
+button.shortcut-key {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.shortcut-key-btn:hover,
+.shortcut-key-btn.is-recording {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.shortcut-key-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shortcuts-suffix {
+  margin-left: 6px;
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--edit-task-text);
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .shortcuts-modal-actions {
@@ -4269,7 +4306,9 @@ body.app-license-locked #focus-view {
 }
 
 .gantt-modal-card {
-  width: min(860px, calc(100vw - 32px));
+  width: min(1120px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow: auto;
 }
 
 .gantt-window {
@@ -4435,20 +4474,19 @@ body.app-license-locked #focus-view {
 }
 
 .gantt-segment-label {
-  max-width: 100%;
-  padding: 0 calc(16px * var(--edit-scale));
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0 min(calc(16px * var(--edit-scale)), 10%);
   font-family: var(--mono);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.03em;
+  text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-}
-
-.gantt-segment--narrow .gantt-segment-label {
-  opacity: 0;
 }
 
 .gantt-joint {
@@ -4480,6 +4518,33 @@ body.app-license-locked #focus-view {
   transform: translate(-50%, -50%) scale(1.12);
 }
 
+.gantt-joint--paired {
+  background: color-mix(in srgb, var(--joint-color) 68%, #1a120e);
+  border-color: color-mix(in srgb, var(--joint-color) 45%, #1a120e);
+}
+
+.gantt-joint--paired::before {
+  inset: calc(-3px * var(--edit-scale));
+}
+
+.gantt-joint--paired-end {
+  transform: translate(calc(-50% - 7px), calc(-50% - 8px));
+}
+
+.gantt-joint--paired-start {
+  transform: translate(calc(-50% + 7px), calc(-50% + 8px));
+}
+
+.gantt-joint--paired-end:hover,
+.gantt-joint--paired-end.gantt-joint--active {
+  transform: translate(calc(-50% - 7px), calc(-50% - 8px)) scale(1.12);
+}
+
+.gantt-joint--paired-start:hover,
+.gantt-joint--paired-start.gantt-joint--active {
+  transform: translate(calc(-50% + 7px), calc(-50% + 8px)) scale(1.12);
+}
+
 .gantt-joint-time {
   position: absolute;
   top: calc(100% + 10px);
@@ -4499,6 +4564,61 @@ body.app-license-locked #focus-view {
 
 .gantt-joint--active .gantt-joint-time {
   opacity: 1;
+}
+
+.gantt-time-guide {
+  position: absolute;
+  top: calc(-36px * var(--edit-scale));
+  bottom: 0;
+  z-index: 1;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.gantt-time-guide-time {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #111;
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+}
+
+.gantt-time-guide--edge-start .gantt-time-guide-time {
+  left: 0;
+  transform: translate(0, -100%);
+}
+
+.gantt-time-guide--edge-end .gantt-time-guide-time {
+  left: auto;
+  right: 0;
+  transform: translate(0, -100%);
+}
+
+.gantt-time-guide--below .gantt-time-guide-time {
+  top: auto;
+  bottom: calc(-28px * var(--edit-scale));
+  transform: translate(-50%, 0);
+}
+
+.gantt-time-guide--below.gantt-time-guide--edge-start .gantt-time-guide-time {
+  left: 0;
+  right: auto;
+  transform: none;
+}
+
+.gantt-time-guide--below.gantt-time-guide--edge-end .gantt-time-guide-time {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .gantt-empty,
@@ -4538,6 +4658,8 @@ body.app-license-locked #focus-view {
   display: flex;
   flex-wrap: wrap;
   gap: calc(6px * var(--edit-scale));
+  max-height: 120px;
+  overflow: auto;
 }
 
 .gantt-place-btn {
@@ -4560,8 +4682,10 @@ body.app-license-locked #focus-view {
 
 .gantt-color-menu {
   position: fixed;
-  z-index: 280;
+  z-index: 360;
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   padding: 10px;
   background: var(--surface);
@@ -4569,6 +4693,30 @@ body.app-license-locked #focus-view {
   border-radius: 14px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   -webkit-app-region: no-drag;
+}
+
+.gantt-color-swatches {
+  display: flex;
+  gap: 8px;
+}
+
+.gantt-color-menu-delete {
+  margin: 0;
+  padding: 4px 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.gantt-color-menu-delete:hover {
+  color: var(--text);
 }
 
 .gantt-color-menu.hidden {
@@ -5745,12 +5893,19 @@ body.mode-focus.design-sprint-active .design-sprint-bar:not(.hidden) {
   flex-shrink: 0;
 }
 
-body.mode-focus.design-sprint-active.design-sprint-time-modal-open .design-sprint-bar:not(.hidden) {
+body.mode-focus.design-sprint-active.design-sprint-time-modal-open .design-sprint-bar:not(.hidden),
+body.mode-focus.design-sprint-active.design-sprint-early-finish-open .design-sprint-bar:not(.hidden),
+body.mode-focus.design-sprint-active.design-sprint-scheduler-open .design-sprint-bar:not(.hidden) {
   position: relative;
   z-index: 1;
 }
 
-#design-sprint-time-modal {
+body.mode-focus.design-sprint-scheduler-open #gantt-modal {
+  z-index: 350;
+}
+
+#design-sprint-time-modal,
+#design-sprint-early-finish-modal {
   z-index: 350;
 }
 
@@ -6227,6 +6382,15 @@ body.design-sprint-edge-right .design-sprint-task-menu::after {
   padding: 6px 8px;
 }
 
+#design-sprint-scheduler-btn.hidden {
+  display: none;
+}
+
+.design-sprint-task-menu-item--icon .session-gantt-icon {
+  width: 16px;
+  height: 7px;
+}
+
 .design-sprint-task-menu-item--icon .play-icon {
   display: none;
 }
@@ -6399,6 +6563,18 @@ body.mode-focus.design-sprint-active.design-sprint-fullscreen.design-sprint-big-
 .design-sprint-fullscreen-options.hidden,
 #design-sprint-show-pomodoro-btn.hidden {
   display: none;
+}
+
+body.mode-focus.design-sprint-active.design-sprint-paused.design-sprint-fullscreen::before,
+body.mode-focus.design-sprint-active.design-sprint-paused.design-sprint-scheduler-open::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 8px rgba(255, 85, 0, 0.96),
+    inset 0 0 42px 10px rgba(255, 85, 0, 0.38);
 }
 
 .design-sprint-approach-glow {
@@ -7684,6 +7860,7 @@ body.mode-focus.timer-bar-size-fullscreen .pause-btn {
 
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-size svg,
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-hide svg,
+body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-restart svg,
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .timer-actions-toggle svg,
 body.mode-focus.timer-bar-size-fullscreen .pause-btn svg,
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-complete svg {
