@@ -7130,13 +7130,17 @@ body.design-sprint-labels-inline .design-sprint-segment--current .design-sprint-
   color: #ffffff;
 }
 
-body.design-sprint-labels-inline .design-sprint-segment-label--fill {
+body.mode-focus.design-sprint-active.design-sprint-labels-inline .design-sprint-segment-progress {
+  z-index: 2;
+}
+
+body.mode-focus.design-sprint-active.design-sprint-labels-inline .design-sprint-segment-label--fill {
   inset: auto;
   top: 0;
   left: 0;
   width: 100cqi;
   height: 100cqb;
-  color: #1a1208;
+  color: #000;
 }
 
 body.design-sprint-labels-inline .design-sprint-segment-track {
@@ -7160,7 +7164,7 @@ body.design-sprint-labels-inline .design-sprint-segment--free.design-sprint-segm
 }
 
 body.design-sprint-labels-inline .design-sprint-segment--current.design-sprint-segment--menu-open .design-sprint-segment-label--fill {
-  color: #1a1208;
+  color: #000;
 }
 
 body.design-sprint-labels-inline.design-sprint-edge-left .design-sprint-segment,
