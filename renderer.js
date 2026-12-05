@@ -65,6 +65,7 @@ const state = {
   designSprintShowPomodoro: false,
   designSprintShowProgress: false,
   designSprintEdge: 'bottom',
+  designSprintLabelsInline: false,
   designSprintShortcutHintDismissed: false,
   invoiceSettings: {
     name: '',
@@ -490,6 +491,7 @@ let pendingSessionWindowId = null;
 let ganttTarget = null;
 let ganttDrag = null;
 let ganttCreateDraft = null;
+let ganttSwapAnimating = false;
 let ganttSuppressBackdropClick = false;
 let ganttColorTaskIndex = null;
 let billableSnapshot = null;
@@ -556,7 +558,8 @@ const FOCUS_BAR_BASE_MIN_WIDTH = 300;
 const FOCUS_BAR_BASE_MAX_WIDTH = 450;
 const FOCUS_BAR_ACTIONS_OPEN_EXTRA = 192;
 const FOCUS_BAR_SCALE_SMALL = 0.75;
-const DESIGN_SPRINT_BAR_HEIGHT = 18;
+const DESIGN_SPRINT_BAR_HEIGHT = 30;
+const DESIGN_SPRINT_BAR_HEIGHT_INLINE = 18;
 const DESIGN_SPRINT_WRAP_UP_TOAST_EXTRA = 44;
 const DESIGN_SPRINT_TASK_MENU_GAP = 10;
 const DESIGN_SPRINT_TASK_MENU_MIN_EXTRA = 52;
@@ -797,6 +800,7 @@ function syncDesignSprintEdgeClass() {
     designSprintEdgeBtn.dataset.edge = currentEdge;
     designSprintEdgeBtn.setAttribute('aria-label', `Bar orientation, ${edgeLabels[currentEdge]}`);
   }
+  syncDesignSprintLabelStyleClass();
 }
 
 function isDesignSprintFullscreen() {
@@ -836,8 +840,22 @@ function measureDesignSprintInwardSize(element) {
   return Math.ceil(isDesignSprintVerticalEdge() ? rect.width : rect.height);
 }
 
+function getDesignSprintBarHeight() {
+  return state.designSprintLabelsInline ? DESIGN_SPRINT_BAR_HEIGHT_INLINE : DESIGN_SPRINT_BAR_HEIGHT;
+}
+
+function syncDesignSprintLabelStyleClass() {
+  document.body.classList.toggle('design-sprint-labels-inline', !!state.designSprintLabelsInline);
+  document.querySelectorAll('[data-design-sprint-labels]').forEach((button) => {
+    const inside = button.getAttribute('data-design-sprint-labels') === 'inside';
+    const on = inside === !!state.designSprintLabelsInline;
+    button.classList.toggle('is-on', on);
+    button.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+}
+
 function getDesignSprintStripExtent() {
-  let extent = DESIGN_SPRINT_BAR_HEIGHT;
+  let extent = getDesignSprintBarHeight();
   if (isDesignSprintWrapUpToastVisible() && !isDesignSprintFullscreen()) {
     const toastExtra = isDesignSprintVerticalEdge()
       ? measureDesignSprintInwardSize(designSprintWrapUpToast) + 16
@@ -847,7 +865,7 @@ function getDesignSprintStripExtent() {
   if (designSprintActionsMenuOpen && !designSprintMenuCentered) {
     extent = Math.max(
       extent,
-      DESIGN_SPRINT_BAR_HEIGHT + Math.max(
+      getDesignSprintBarHeight() + Math.max(
         DESIGN_SPRINT_TASK_MENU_MIN_EXTRA,
         designSprintActionsMenuExtraHeight,
       ),
@@ -1072,11 +1090,13 @@ function syncDesignSprintSegmentProgressElement(segment, task, taskIndex, segmen
   if (!progressEl) {
     progressEl = document.createElement('div');
     progressEl.className = 'design-sprint-segment-progress';
-    const fill = document.createElement('div');
-    fill.className = 'design-sprint-segment-label design-sprint-segment-label--fill';
-    progressEl.appendChild(fill);
+    if (state.designSprintLabelsInline) {
+      const fill = document.createElement('div');
+      fill.className = 'design-sprint-segment-label design-sprint-segment-label--fill';
+      progressEl.appendChild(fill);
+    }
     track.appendChild(progressEl);
-  } else if (!progressEl.querySelector('.design-sprint-segment-label--fill')) {
+  } else if (state.designSprintLabelsInline && !progressEl.querySelector('.design-sprint-segment-label--fill')) {
     const fill = document.createElement('div');
     fill.className = 'design-sprint-segment-label design-sprint-segment-label--fill';
     progressEl.appendChild(fill);
@@ -1178,6 +1198,13 @@ function renderDesignSprintBar() {
     const label = getDesignSprintSegmentLabelText(task, taskIndex);
     const labelHtml = getDesignSprintSegmentLabelHtml(task, taskIndex);
     const interactive = isDesignSprintSegmentInteractive(task, segmentState);
+    const showProgress = shouldShowDesignSprintSegmentProgress(task, taskIndex, segmentState);
+    const progress = showProgress
+      ? `<div class="design-sprint-segment-progress" style="--design-sprint-progress: ${progressPct}%;">${state.designSprintLabelsInline ? `<div class="design-sprint-segment-label design-sprint-segment-label--fill" title="${escapeHtml(label)}">${labelHtml}</div>` : ''}</div>`
+      : '';
+    const body = state.designSprintLabelsInline
+      ? `<div class="design-sprint-segment-track"><div class="design-sprint-segment-label design-sprint-segment-label--base" title="${escapeHtml(label)}">${labelHtml}</div>${progress}</div>`
+      : `<div class="design-sprint-segment-label" title="${escapeHtml(label)}">${labelHtml}</div><div class="design-sprint-segment-track">${progress}</div>`;
     return `
       <div
         class="${designSprintSegmentClass(task, segmentState)}"
@@ -1187,12 +1214,7 @@ function renderDesignSprintBar() {
         tabindex="${interactive ? '0' : '-1'}"
         aria-label="${segmentState === 'current' ? `Current task: ${escapeHtml(task.text)}` : escapeHtml(label)}"
       >
-        <div class="design-sprint-segment-track">
-          <div class="design-sprint-segment-label design-sprint-segment-label--base" title="${escapeHtml(label)}">${labelHtml}</div>
-          ${shouldShowDesignSprintSegmentProgress(task, taskIndex, segmentState)
-    ? `<div class="design-sprint-segment-progress" style="--design-sprint-progress: ${progressPct}%;"><div class="design-sprint-segment-label design-sprint-segment-label--fill" title="${escapeHtml(label)}">${labelHtml}</div></div>`
-    : ''}
-        </div>
+        ${body}
       </div>
     `;
   }).join('');
@@ -1948,6 +1970,19 @@ function setDesignSprintEdge(edge) {
   if (designSprintActionsMenuOpen && !designSprintMenuCentered) {
     designSprintActionsMenuExtraHeight = measureDesignSprintTaskMenuExtent();
   }
+  void applyFocusWindowSize().then(() => {
+    if (isDesignSprintWrapUpToastVisible()) positionDesignSprintWrapUpToast();
+  });
+}
+
+function setDesignSprintLabelsInline(inline) {
+  const next = !!inline;
+  if (next === !!state.designSprintLabelsInline) return;
+  state.designSprintLabelsInline = next;
+  syncDesignSprintLabelStyleClass();
+  if (isDesignSprintFocus()) renderDesignSprintBar();
+  if (!isInitializing) persist();
+  if (!isDesignSprintFocus() || isDesignSprintFullscreen()) return;
   void applyFocusWindowSize().then(() => {
     if (isDesignSprintWrapUpToastVisible()) positionDesignSprintWrapUpToast();
   });
@@ -7163,18 +7198,98 @@ function commitGanttPlacements(placements) {
   return changed;
 }
 
-function commitGanttSwap(drag) {
-  const a = ganttEntryByIndex(drag.taskIndex);
-  const b = ganttEntryByIndex(drag.swapIndex);
-  if (!a || !b || a.task === b.task) return false;
-  if (a.task.windowStartMinutes === b.task.windowStartMinutes && a.task.limitMs === b.task.limitMs) return false;
-  const start = a.task.windowStartMinutes;
-  const limit = a.task.limitMs;
-  a.task.windowStartMinutes = b.task.windowStartMinutes;
-  a.task.limitMs = b.task.limitMs;
-  b.task.windowStartMinutes = start;
-  b.task.limitMs = limit;
-  return true;
+function resolveGanttSwapPlacements(layout, taskIndex, otherIndex, span) {
+  const minDur = ganttSnapSize(span);
+  const items = layout.map((item) => ({
+    index: item.index,
+    offset: item.offset,
+    dur: item.dur,
+    desired: item.offset,
+  }));
+  const a = items.find((item) => item.index === taskIndex);
+  const b = items.find((item) => item.index === otherIndex);
+  if (!a || !b || a === b) return null;
+  const earlier = a.offset <= b.offset ? a : b;
+  const later = earlier === a ? b : a;
+  const pairStart = earlier.offset;
+  const protectedSet = new Set([taskIndex, otherIndex]);
+  const packFromDesired = () => {
+    later.desired = pairStart;
+    earlier.desired = pairStart + later.dur;
+    items.forEach((item) => {
+      item.offset = item.desired;
+    });
+    items.sort((left, right) => left.offset - right.offset || left.index - right.index);
+    for (let i = 1; i < items.length; i += 1) {
+      const prevEnd = items[i - 1].offset + items[i - 1].dur;
+      if (items[i].offset < prevEnd) items[i].offset = prevEnd;
+    }
+  };
+  const tail = () => {
+    const last = items[items.length - 1];
+    return last.offset + last.dur;
+  };
+  const packedToTail = (index) => {
+    for (let cursor = index; cursor < items.length - 1; cursor += 1) {
+      if (items[cursor + 1].offset > items[cursor].offset + items[cursor].dur) return false;
+    }
+    return true;
+  };
+  packFromDesired();
+  let guard = 0;
+  while (tail() > span && guard < items.length * 8) {
+    guard += 1;
+    const overflow = tail() - span;
+    const last = items[items.length - 1];
+    let target = null;
+    if (last.offset > last.desired) {
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        if (items[i].dur <= minDur || !packedToTail(i)) continue;
+        if (!protectedSet.has(items[i].index)) {
+          target = items[i];
+          break;
+        }
+        if (!target) target = items[i];
+      }
+    } else if (last.dur > minDur) {
+      target = last;
+    }
+    if (!target) break;
+    const give = Math.min(overflow, target.dur - minDur);
+    if (give <= 0) break;
+    target.dur -= give;
+    packFromDesired();
+  }
+  return items.map((item) => ({ index: item.index, start: item.offset, dur: item.dur }));
+}
+
+function animateGanttSwap(drag, placements, done) {
+  const timeline = getGanttTimeline();
+  const span = drag.span;
+  ganttChart?.classList.add('gantt-chart--swapping');
+  const moved = new Set();
+  placements.forEach((place) => {
+    const origin = drag.layout.find((item) => item.index === place.index);
+    if (!origin || origin.offset !== place.start || origin.dur !== place.dur) moved.add(place.index);
+  });
+  placements.forEach((place) => {
+    const segment = ganttChart?.querySelector(`.gantt-segment[data-task-index="${place.index}"]`);
+    if (!segment) return;
+    segment.classList.add('gantt-segment--swapping');
+    if (place.index === drag.taskIndex || place.index === drag.swapIndex) {
+      segment.classList.add('gantt-segment--swap-target');
+    }
+  });
+  window.requestAnimationFrame(() => {
+    placements.forEach((place) => {
+      const segment = ganttChart?.querySelector(`.gantt-segment[data-task-index="${place.index}"]`);
+      paintGanttSegmentAt(segment, place.start, place.dur, span, timeline);
+    });
+    window.setTimeout(() => {
+      ganttChart?.classList.remove('gantt-chart--swapping');
+      done();
+    }, moved.size ? 260 : 0);
+  });
 }
 
 function onGanttPointerUp(e) {
@@ -7191,9 +7306,22 @@ function onGanttPointerUp(e) {
     else renderGanttChart();
     return;
   }
+  if (drag.swapIndex != null) {
+    const placements = resolveGanttSwapPlacements(drag.layout, drag.taskIndex, drag.swapIndex, drag.span);
+    const changed = !!(placements && ganttPlacementsChanged({ placements, layout: drag.layout }));
+    if (!changed) {
+      finishGanttEdit(false);
+      return;
+    }
+    ganttSwapAnimating = true;
+    animateGanttSwap(drag, placements, () => {
+      ganttSwapAnimating = false;
+      finishGanttEdit(commitGanttPlacements(placements));
+    });
+    return;
+  }
   let changed = false;
-  if (drag.swapIndex != null) changed = commitGanttSwap(drag);
-  else if (drag.placements) changed = ganttPlacementsChanged(drag) && commitGanttPlacements(drag.placements);
+  if (drag.placements) changed = ganttPlacementsChanged(drag) && commitGanttPlacements(drag.placements);
   else if (drag.free) {
     changed = !!(drag.next
       && (drag.next.start !== drag.originStart || drag.next.dur !== drag.originDur)
@@ -7389,6 +7517,7 @@ function openGanttCreateDraft(span) {
 
 function onGanttPointerDown(e) {
   if (e.button !== 0) return;
+  if (ganttSwapAnimating) return;
   if (ganttCreateDraft || e.target.closest('.gantt-create-input, .gantt-segment--naming')) return;
   const joint = e.target.closest('.gantt-joint');
   const segment = joint ? null : e.target.closest('.gantt-segment');
@@ -7986,6 +8115,7 @@ function buildProgressPayload() {
     designSprintShowPomodoro: !!state.designSprintShowPomodoro,
     designSprintShowProgress: !!state.designSprintShowProgress,
     designSprintEdge: normalizeDesignSprintEdge(state.designSprintEdge),
+    designSprintLabelsInline: !!state.designSprintLabelsInline,
     pomodoroWorkMs: state.pomodoroWorkMs,
     pomodoroOnBreak: !!state.pomodoroOnBreak,
     pomodoroBreakElapsedMs: state.pomodoroBreakElapsedMs,
@@ -8030,6 +8160,7 @@ function buildPersistPayload() {
     designSprintShowPomodoro: !!state.designSprintShowPomodoro,
     designSprintShowProgress: !!state.designSprintShowProgress,
     designSprintEdge: normalizeDesignSprintEdge(state.designSprintEdge),
+    designSprintLabelsInline: !!state.designSprintLabelsInline,
     designSprintShortcutHintDismissed: !!state.designSprintShortcutHintDismissed,
     pomodoro: normalizePomodoroSettings(state.pomodoro),
     pomodoroWorkMs: state.pomodoroWorkMs,
@@ -15156,6 +15287,7 @@ function applySavedData(saved, { mergeLabsFromLocal = true } = {}) {
   state.designSprintShowPomodoro = !!saved.designSprintShowPomodoro;
   state.designSprintShowProgress = !!saved.designSprintShowProgress;
   state.designSprintEdge = normalizeDesignSprintEdge(saved.designSprintEdge);
+  state.designSprintLabelsInline = !!saved.designSprintLabelsInline;
   state.designSprintShortcutHintDismissed = !!saved.designSprintShortcutHintDismissed;
   state.sessionHistory = Array.isArray(saved.sessionHistory)
     ? saved.sessionHistory.map(normalizeSessionHistoryEntry)
@@ -16772,10 +16904,16 @@ designSprintEdgeBtn?.addEventListener('click', (event) => {
   setDesignSprintEdgePanelOpen(!designSprintEdgePanelOpen);
 });
 designSprintEdgePanel?.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-design-sprint-edge]');
-  if (!button) return;
+  const edgeButton = event.target.closest('[data-design-sprint-edge]');
+  if (edgeButton) {
+    event.stopPropagation();
+    setDesignSprintEdge(edgeButton.getAttribute('data-design-sprint-edge'));
+    return;
+  }
+  const labelButton = event.target.closest('[data-design-sprint-labels]');
+  if (!labelButton) return;
   event.stopPropagation();
-  setDesignSprintEdge(button.getAttribute('data-design-sprint-edge'));
+  setDesignSprintLabelsInline(labelButton.getAttribute('data-design-sprint-labels') === 'inside');
 });
 designSprintFullscreenMenuBtn?.addEventListener('click', (event) => {
   event.stopPropagation();

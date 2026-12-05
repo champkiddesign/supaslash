@@ -3,8 +3,8 @@ const RELEASES = {
     releasedAt: '2026-12-05',
     slides: [
       {
-        title: 'The sprint bar got out of the way',
-        description: 'Names sit inside the bar now, and the type flips as the orange fill passes under it. Same sprint. Less space. Always readable.',
+        title: 'The sprint bar, your way',
+        description: 'Keep names above the bar, or choose Inside from the sprint menu. Inside puts the name in the fill, and the type flips as the orange passes so it stays readable.',
       },
       {
         title: 'A schedule that always makes room',
@@ -16,7 +16,7 @@ const RELEASES = {
       },
       {
         title: 'Swap it, or push the day',
-        description: 'Drop a task on another and they trade time slots. Stretch into the next one and the rest of the day slides later, right down to a five-minute neighbor.',
+        description: 'Drop a task on another and they trade places, each keeping its own time. Stretch into the next one and the rest of the day slides later, right down to a five-minute neighbor.',
       },
       {
         title: 'A sharper Scheduler',
