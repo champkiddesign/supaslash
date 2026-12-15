@@ -28,9 +28,25 @@
           <img src="assets/supaslash-logo.png" alt="" class="app-logo-image" width="447" height="125" />
         </div>
         <div class="edit-header-actions">
-          <button id="quick-start-btn" class="plan-session-btn plan-session-btn--header plan-session-btn--quick-start hidden" type="button">Quick Start</button>
-          <button id="plan-session-btn" class="plan-session-btn plan-session-btn--header" type="button" data-tutorial="create-session">+ New Session</button>
-          <button id="settings-btn" class="settings-btn icon-btn" type="button" data-tutorial="settings-menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false">
+          <div id="workspace-tabs" class="workspace-tabs hidden" role="tablist" aria-label="Workspace">
+            <button type="button" class="workspace-tab" data-workspace-tab="tasks" role="tab" aria-selected="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 11l3 3L22 4"/>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+              </svg>
+              Tasks
+            </button>
+            <button type="button" class="workspace-tab" data-workspace-tab="schedule" role="tab" aria-selected="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+              Schedule
+            </button>
+          </div>
+          <button id="settings-btn" class="settings-btn" type="button" data-tutorial="settings-menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="4" y1="7" x2="20" y2="7"/>
             <line x1="4" y1="12" x2="20" y2="12"/>
@@ -46,7 +62,15 @@
 
       <section class="task-section task-section--planned">
         <div class="section-header">
-          <h2 id="planned-sessions-heading" class="section-label section-label--bright" data-tutorial="sessions-panel">Sessions:</h2>
+          <div class="section-heading-lead">
+            <h2 id="planned-sessions-heading" class="section-label section-label--bright" data-tutorial="sessions-panel">Sessions:</h2>
+            <button id="plan-session-btn" class="plan-session-btn plan-session-btn--header plan-session-btn--icon" type="button" data-tutorial="create-session" aria-label="New session" title="New session">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+            </button>
+          </div>
           <div class="section-header-actions">
             <button id="planned-sessions-collapse-all-btn" class="planned-sessions-collapse-all-btn" type="button" aria-label="Expand all sessions" title="Expand all sessions">
               <svg class="planned-sessions-collapse-all-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -229,7 +253,10 @@
               <button type="button" class="template-row-btn template-row-btn--danger" data-quick-start-remove-task="0" aria-label="Remove task">×</button>
             </div>
           </div>
-          <button type="button" class="templates-add-btn" id="quick-start-add-task-btn">+ Add task</button>
+          <div class="quick-start-task-actions">
+            <button type="button" class="templates-add-btn" id="quick-start-add-task-btn">+ Add task</button>
+            <button type="button" class="templates-add-btn hidden" id="quick-start-scheduler-btn" title="Draw tasks on a schedule">Use Scheduler</button>
+          </div>
         </div>
         <div class="clear-session-modal-actions">
           <div id="quick-start-design-sprint-row" class="quick-start-design-sprint-row hidden" hidden>
@@ -440,31 +467,131 @@
     </div>
   </div>
 
+  <div id="new-session-menu" class="new-session-menu hidden" role="menu" aria-label="New session">
+    <button type="button" class="new-session-menu-item" role="menuitem" data-new-session-action="session">New Session</button>
+    <button type="button" class="new-session-menu-item" role="menuitem" data-new-session-action="quick-start">Quick Start</button>
+  </div>
+
   <div id="gantt-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-modal-title">
     <div class="clear-session-modal-card gantt-modal-card">
-      <h3 id="gantt-modal-title" class="clear-session-modal-title">Scheduler</h3>
-      <div id="gantt-window" class="gantt-window">
-        <label class="gantt-window-field">
-          <span class="billable-field-label">Start</span>
-          <input id="gantt-window-start" type="text" class="session-window-input" placeholder="10:00 AM" autocomplete="off" />
-        </label>
-        <label class="gantt-window-field">
-          <span class="billable-field-label">End</span>
-          <input id="gantt-window-end" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
-        </label>
-        <button type="button" id="gantt-window-clear" class="gantt-window-clear">Clear</button>
+      <div class="gantt-screen-bar">
+        <button id="gantt-done-btn" class="gantt-screen-done" type="button" aria-label="Back" title="Back">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"/>
+          </svg>
+        </button>
+        <h3 id="gantt-modal-title" class="clear-session-modal-title gantt-screen-title">Scheduler</h3>
       </div>
-      <p id="gantt-window-fit" class="session-window-fit hidden"></p>
+      <div id="gantt-toolbar" class="gantt-toolbar hidden">
+        <div class="gantt-toolbar-cluster">
+          <div class="gantt-view-toggle" role="group" aria-label="Scheduler view">
+            <button type="button" id="gantt-view-day" class="gantt-view-btn gantt-view-btn--active">Today</button>
+            <button type="button" id="gantt-view-week" class="gantt-view-btn">Week</button>
+          </div>
+        </div>
+        <div class="gantt-toolbar-end">
+          <div id="gantt-workspace-tabs" class="workspace-tabs hidden" role="tablist" aria-label="Workspace">
+            <button type="button" class="workspace-tab" data-workspace-tab="tasks" role="tab" aria-selected="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 11l3 3L22 4"/>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+              </svg>
+              Tasks
+            </button>
+            <button type="button" class="workspace-tab" data-workspace-tab="schedule" role="tab" aria-selected="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+              Schedule
+            </button>
+          </div>
+          <button type="button" id="gantt-window-gear" class="gantt-window-gear hidden" aria-label="Schedule window" title="Schedule window" aria-haspopup="dialog" aria-expanded="false" aria-controls="gantt-window-modal">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+          <button type="button" id="gantt-settings-btn" class="gantt-settings-btn" aria-label="Menu" title="Menu" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="4" y1="7" x2="20" y2="7"/>
+              <line x1="4" y1="12" x2="20" y2="12"/>
+              <line x1="4" y1="17" x2="20" y2="17"/>
+            </svg>
+          </button>
+        </div>
+      </div>
       <p id="gantt-modal-range" class="gantt-modal-range hidden"></p>
-      <div id="gantt-chart" class="gantt-chart"></div>
-      <div id="gantt-unscheduled" class="gantt-unscheduled"></div>
-      <div class="clear-session-modal-actions">
-        <button id="gantt-done-btn" class="clear-session-modal-btn" type="button">Done</button>
+      <div id="gantt-stage" class="gantt-stage">
+        <div class="gantt-chart-column">
+          <div id="gantt-week-nav" class="gantt-week-nav hidden">
+            <h3 id="gantt-week-range" class="gantt-week-range"></h3>
+            <button type="button" id="gantt-week-today" class="gantt-week-nav-btn">This week</button>
+            <button type="button" id="gantt-week-prev" class="gantt-week-nav-btn gantt-week-nav-btn--chevron" aria-label="Previous week" title="Previous week">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+            </button>
+            <button type="button" id="gantt-week-next" class="gantt-week-nav-btn gantt-week-nav-btn--chevron" aria-label="Next week" title="Next week">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </button>
+            <button type="button" id="gantt-week-reset" class="gantt-week-nav-btn gantt-week-nav-btn--chevron" aria-label="Reset to schedule window" title="Reset to schedule window">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"/>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+              </svg>
+            </button>
+          </div>
+          <div id="gantt-chart" class="gantt-chart"></div>
+        </div>
+        <div id="gantt-unscheduled" class="gantt-unscheduled"></div>
       </div>
     </div>
   </div>
 
   <div id="gantt-color-menu" class="gantt-color-menu hidden" role="menu" aria-label="Task color"></div>
+  <input id="gantt-custom-color" class="gantt-color-input" type="color" value="#FF7A3D" aria-label="Custom color" tabindex="-1" />
+  <div id="gantt-side-menu" class="gantt-color-menu hidden" role="menu" aria-label="Side event"></div>
+  <div id="gantt-pointer-line" class="gantt-pointer-line" aria-hidden="true"></div>
+  <div id="gantt-side-hint" class="gantt-side-hint" aria-hidden="true">Add Side Event +</div>
+  <div id="gantt-task-hint" class="gantt-side-hint gantt-task-hint" aria-hidden="true">Add Task</div>
+
+  <div id="gantt-week-sprint-modal" class="clear-session-modal gantt-week-sprint-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-week-sprint-title">
+    <div class="clear-session-modal-card">
+      <h3 id="gantt-week-sprint-title" class="clear-session-modal-title">Replace sprint</h3>
+      <p id="gantt-week-sprint-message" class="app-alert-message"></p>
+      <div class="clear-session-modal-actions">
+        <button id="gantt-week-sprint-replace" class="clear-session-modal-btn" type="button">Replace sprint</button>
+        <button id="gantt-week-sprint-cancel" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gantt-window-modal" class="clear-session-modal clear-session-modal--stacked hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-window-modal-title">
+    <div class="clear-session-modal-card session-window-modal-card">
+      <h3 id="gantt-window-modal-title" class="clear-session-modal-title">Schedule window</h3>
+      <div id="gantt-window" class="gantt-window session-window-modal-body">
+        <span id="gantt-window-scope" class="gantt-window-scope hidden">Week</span>
+        <label class="gantt-window-field session-window-field">
+          <span class="billable-field-label">Start</span>
+          <input id="gantt-window-start" type="text" class="session-window-input" placeholder="10:00 AM" autocomplete="off" />
+        </label>
+        <label class="gantt-window-field session-window-field">
+          <span class="billable-field-label">End</span>
+          <input id="gantt-window-end" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
+        </label>
+        <p id="gantt-window-fit" class="session-window-fit hidden"></p>
+      </div>
+      <div class="clear-session-modal-actions">
+        <button type="button" id="gantt-window-close" class="clear-session-modal-btn">Close</button>
+        <button type="button" id="gantt-window-clear" class="clear-session-modal-btn clear-session-modal-btn--cancel gantt-window-clear">Clear</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Focus Mode -->
   <div id="focus-view" class="view hidden">
@@ -597,52 +724,90 @@
         role="menu"
         aria-label="Task actions"
       >
-      <button id="design-sprint-pause-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Pause" title="Pause (Control–Option–P)" aria-keyshortcuts="Control+Alt+P">
-        <svg class="pause-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <button id="design-sprint-pause-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Pause" title="Pause (Control–Option–P)" aria-keyshortcuts="Control+Alt+P">
+        <svg class="pause-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <rect x="6" y="4" width="4" height="16" rx="1"/>
           <rect x="14" y="4" width="4" height="16" rx="1"/>
         </svg>
-        <svg class="play-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <svg class="play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M8 5v14l11-7z"/>
         </svg>
+        <span class="design-sprint-task-menu-label">Pause</span>
       </button>
-      <button id="design-sprint-restart-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Restart task" title="Restart task">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <button id="design-sprint-restart-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Restart task" title="Restart task">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
           <path d="M3 3v5h5"/>
         </svg>
+        <span class="design-sprint-task-menu-label">Restart</span>
       </button>
-      <button id="design-sprint-complete-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Complete" title="Complete (Control–Option–C)" aria-keyshortcuts="Control+Alt+C">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <button id="design-sprint-complete-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Complete" title="Complete (Control–Option–C)" aria-keyshortcuts="Control+Alt+C">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20 6 9 17l-5-5"/>
         </svg>
+        <span class="design-sprint-task-menu-label">Done</span>
       </button>
-      <button id="design-sprint-edit-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" role="menuitem" aria-label="Edit" title="Edit">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <button id="design-sprint-extend-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Extend" title="Extend">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+        <span class="design-sprint-task-menu-label">Extend</span>
+      </button>
+      <button id="design-sprint-skip-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Skip" title="Skip">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M5 5.5v13l9.5-6.5L5 5.5z"/>
+          <rect x="17" y="5" width="2.4" height="14" rx="0.6"/>
+        </svg>
+        <span class="design-sprint-task-menu-label">Skip</span>
+      </button>
+      <span class="design-sprint-task-menu-sep" aria-hidden="true"></span>
+      <button id="design-sprint-edit-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Edit" title="Edit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 20h9"/>
           <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>
         </svg>
+        <span class="design-sprint-task-menu-label">Edit</span>
       </button>
-      <button id="design-sprint-scheduler-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon hidden" type="button" role="menuitem" aria-label="Scheduler" title="Scheduler (Control–Option–S)" aria-keyshortcuts="Control+Alt+S">
+      <button id="design-sprint-scheduler-btn" class="design-sprint-task-menu-item hidden" type="button" role="menuitem" aria-label="Scheduler" title="Scheduler (Control–Option–S)" aria-keyshortcuts="Control+Alt+S">
         <svg class="session-gantt-icon" viewBox="0 0 22 8" aria-hidden="true">
           <path fill="currentColor" d="M4 0H10V8H4A4 4 0 0 1 4 0Z"/>
           <path fill="currentColor" opacity="0.45" d="M12 0H18A4 4 0 0 1 18 8H12Z"/>
         </svg>
+        <span class="design-sprint-task-menu-label">Schedule</span>
       </button>
-      <button id="design-sprint-extend-btn" class="design-sprint-task-menu-item" type="button" role="menuitem">Extend</button>
-      <button id="design-sprint-skip-btn" class="design-sprint-task-menu-item" type="button" role="menuitem">Skip</button>
-      <button id="design-sprint-fullscreen-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" title="Fullscreen (Control–Option–F)" aria-keyshortcuts="Control+Alt+F">
-        <span class="design-sprint-task-menu-label">Fullscreen</span>
-        <span class="design-sprint-task-menu-shortcut">⌃⌥F</span>
+      <span class="design-sprint-task-menu-sep" aria-hidden="true"></span>
+      <button id="design-sprint-colors-btn" class="design-sprint-task-menu-item hidden" type="button" role="menuitemcheckbox" aria-checked="false" aria-label="Scheduler colors" title="Scheduler colors">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="8" cy="9" r="2.2" fill="currentColor" stroke="none"/>
+          <circle cx="15.5" cy="8" r="2.2" fill="currentColor" stroke="none" opacity="0.7"/>
+          <circle cx="12" cy="15" r="2.2" fill="currentColor" stroke="none" opacity="0.45"/>
+        </svg>
+        <span class="design-sprint-task-menu-label">Colors</span>
       </button>
-      <button id="design-sprint-edge-btn" class="design-sprint-task-menu-item design-sprint-task-menu-item--icon" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Bar orientation, bottom" title="Bar orientation" data-edge="bottom">
-        <svg class="design-sprint-edge-glyph" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <button id="design-sprint-edge-btn" class="design-sprint-task-menu-item" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Bar orientation, bottom" title="Bar orientation" data-edge="bottom">
+        <svg class="design-sprint-edge-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="6 9 12 15 18 9"/>
         </svg>
+        <span class="design-sprint-task-menu-label">Move</span>
       </button>
-      <button id="design-sprint-dashboard-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" title="Dashboard (Control–Option–D)" aria-keyshortcuts="Control+Alt+D">
+      <button id="design-sprint-fullscreen-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Fullscreen" title="Fullscreen (Control–Option–F)" aria-keyshortcuts="Control+Alt+F">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 3 21 3 21 9"/>
+          <polyline points="9 21 3 21 3 15"/>
+          <line x1="21" y1="3" x2="14" y2="10"/>
+          <line x1="3" y1="21" x2="10" y2="14"/>
+        </svg>
+        <span class="design-sprint-task-menu-label">Full</span>
+      </button>
+      <span class="design-sprint-task-menu-sep design-sprint-task-menu-sep--end" aria-hidden="true"></span>
+      <button id="design-sprint-dashboard-btn" class="design-sprint-task-menu-item" type="button" role="menuitem" aria-label="Dashboard" title="Dashboard (Control–Option–D)" aria-keyshortcuts="Control+Alt+D">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/>
+          <rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/>
+          <rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/>
+          <rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/>
+        </svg>
         <span class="design-sprint-task-menu-label">Dashboard</span>
-        <span class="design-sprint-task-menu-shortcut">⌃⌥D</span>
       </button>
       <div id="design-sprint-edge-panel" class="design-sprint-edge-panel hidden" role="group" aria-label="Bar orientation">
         <div class="design-sprint-edge-arrows">
@@ -706,6 +871,7 @@
           <button id="design-sprint-show-clock-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show the clock</button>
           <button id="design-sprint-show-pomodoro-btn" class="design-sprint-fullscreen-option hidden" type="button" role="menuitemcheckbox" aria-checked="false">Show the pomodoro</button>
           <button id="design-sprint-show-progress-btn" class="design-sprint-fullscreen-option" type="button" role="menuitemcheckbox" aria-checked="false">Show Percentage Worked</button>
+          <button id="design-sprint-show-colors-btn" class="design-sprint-fullscreen-option hidden" type="button" role="menuitemcheckbox" aria-checked="false">Use scheduler colors</button>
         </div>
         <button id="design-sprint-fullscreen-menu-btn" class="design-sprint-fullscreen-menu-btn" type="button" aria-label="Fullscreen options" aria-haspopup="menu" aria-expanded="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -839,6 +1005,11 @@
       <label for="task-detail-notes-input" class="task-detail-label">Notes</label>
       <textarea id="task-detail-notes-input" class="task-detail-notes-input" rows="5" placeholder="Add notes, links, and context"></textarea>
       <div id="task-detail-link-previews" class="task-detail-link-previews"></div>
+      <div class="task-detail-subtasks">
+        <span class="task-detail-label">Subtasks</span>
+        <ul id="task-detail-subtasks-list" class="task-detail-subtasks-list"></ul>
+        <button id="task-detail-subtask-add" class="task-detail-subtask-add" type="button">+ Add subtask</button>
+      </div>
       <div class="task-detail-attachments-header">
         <span class="task-detail-label">Attachments</span>
         <button id="task-detail-add-attachment-btn" class="task-detail-inline-btn" type="button">Add attachment</button>
@@ -1045,8 +1216,34 @@
       <h3 id="delete-history-title" class="clear-session-modal-title">Delete from history</h3>
       <p id="delete-history-message" class="delete-session-message"></p>
       <div class="clear-session-modal-actions">
-        <button id="delete-history-confirm-btn" class="clear-session-modal-btn" type="button">Delete</button>
+        <button id="delete-history-confirm-btn" class="clear-session-modal-btn clear-session-modal-btn--danger" type="button">Delete</button>
         <button id="delete-history-cancel-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sprint-schedule-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="sprint-schedule-title">
+    <div class="clear-session-modal-card">
+      <h3 id="sprint-schedule-title" class="clear-session-modal-title">Sprint</h3>
+      <p id="sprint-schedule-message" class="app-alert-message"></p>
+      <label class="session-window-field sprint-schedule-field" for="sprint-schedule-limit">
+        <span class="billable-field-label">Time for each task</span>
+        <input id="sprint-schedule-limit" class="session-window-input" type="text" value="15m" autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="clear-session-modal-actions">
+        <button id="sprint-schedule-confirm" class="clear-session-modal-btn" type="button">Start sprint</button>
+        <button id="sprint-schedule-scheduler" class="clear-session-modal-btn hidden" type="button">Use scheduler instead</button>
+        <button id="sprint-schedule-cancel" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="side-event-help-modal" class="clear-session-modal app-alert-modal hidden" role="dialog" aria-modal="true" aria-labelledby="side-event-help-title">
+    <div class="clear-session-modal-card app-alert-modal-card">
+      <h3 id="side-event-help-title" class="clear-session-modal-title">Side event</h3>
+      <p class="delete-session-message app-alert-message">A side event is something happening at the same time as your tasks, such as a doctor appointment or a game. It is not a task, it does not go into a session, and it can sit above or below the day's tasks.</p>
+      <div class="clear-session-modal-actions">
+        <button id="side-event-help-ok" class="clear-session-modal-btn" type="button">OK</button>
       </div>
     </div>
   </div>
@@ -1142,6 +1339,7 @@
         </div>
       </div>
       <div class="history-modal-actions">
+        <button id="history-export-csv-btn" class="clear-session-modal-btn" type="button" title="Export every session in this range as a CSV file">Export CSV</button>
         <button id="history-export-invoice-btn" class="clear-session-modal-btn hidden" type="button">Create Invoice</button>
         <button id="history-export-pdf-btn" class="clear-session-modal-btn hidden" type="button">Create Report</button>
         <button id="history-close-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Close</button>

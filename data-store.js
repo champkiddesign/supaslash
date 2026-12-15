@@ -29,6 +29,7 @@ const PROGRESS_KEYS = [
   'designSprintShowClock',
   'designSprintShowPomodoro',
   'designSprintShowProgress',
+  'designSprintShowColors',
   'pomodoroWorkMs',
   'pomodoroOnBreak',
   'pomodoroBreakElapsedMs',

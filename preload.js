@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('slashIt', {
   exportEarningsReportPdf: (payload) => ipcRenderer.invoke('export-earnings-report-pdf', payload),
   exportTextFile: (payload) => ipcRenderer.invoke('export-text-file', payload),
   setWindowMode: (mode, options) => ipcRenderer.invoke('set-window-mode', mode, options),
+  setSchedulerWindow: (open) => ipcRenderer.invoke('set-scheduler-window', !!open),
   setWindowButtonsVisible: (visible) => ipcRenderer.invoke('set-window-buttons-visible', visible),
   setFocusWidth: (contentWidth) => ipcRenderer.invoke('set-focus-width', contentWidth),
   setFocusDimensions: (dimensions) => ipcRenderer.invoke('set-focus-dimensions', dimensions),

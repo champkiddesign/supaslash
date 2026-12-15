@@ -115,6 +115,25 @@ let designSprintFullscreenShortcutRegistered = false;
 let registeredFullscreenAccelerator = '';
 let sprintShortcutsSuspended = false;
 let suppressFocusMoveEvent = false;
+let rememberedEditSize = null;
+let rememberedSchedulerBounds = null;
+let schedulerEditBounds = null;
+let suppressEditSizeRemember = false;
+let editSizeRememberTimer = null;
+let schedulerDragNudgeTimer = null;
+let schedulerDragRestoreTimer = null;
+let schedulerPreviousMinSize = null;
+
+// Slide-in is 340ms plus two frames. Nudge after that so the title-bar
+// drag region is in its final layout before Chromium is asked to rebuild it.
+const SCHEDULER_DRAG_NUDGE_MS = 450;
+// Default calendar size when the scheduler opens.
+// The minimum stays smaller so the window can still be resized.
+// The work area still caps how large it can get.
+const SCHEDULER_OPEN_WIDTH = 1600;
+const SCHEDULER_OPEN_HEIGHT = 900;
+const SCHEDULER_MIN_WIDTH = 800;
+const SCHEDULER_MIN_HEIGHT = 560;
 
 const dataStore = createDataStore(app);
 const attachmentStore = createAttachmentStore(() => app.getPath('userData'));
@@ -487,6 +506,7 @@ function attachFocusMoveListener() {
   if (!isLiveWindow(mainWindow)) return;
   mainWindow.removeAllListeners('moved');
   mainWindow.on('moved', () => {
+    rememberSchedulerBounds(false);
     if (suppressFocusMoveEvent || currentWindowMode !== 'focus' || focusWindowDesignSprintActive) return;
     focusPositionCustomized = true;
     notifyFocusPositionChanged();
@@ -1098,6 +1118,268 @@ function applyWindowPresentation(mode) {
   }
 }
 
+function rememberSchedulerBounds(includeSize) {
+  if (suppressEditSizeRemember || !schedulerEditBounds || currentWindowMode !== 'edit' || !isLiveWindow(mainWindow)) return;
+  const bounds = mainWindow.getBounds();
+  const x = Math.round(bounds.x);
+  const y = Math.round(bounds.y);
+  if (includeSize) {
+    const limits = WINDOW_SIZES.edit;
+    const width = Math.round(bounds.width);
+    const height = Math.round(bounds.height);
+    if (width < limits.minWidth || height < limits.minHeight) return;
+    rememberedSchedulerBounds = { x, y, width, height };
+    return;
+  }
+  const previous = rememberedSchedulerBounds;
+  if (previous && Number.isFinite(previous.width) && Number.isFinite(previous.height)) {
+    rememberedSchedulerBounds = { x, y, width: previous.width, height: previous.height };
+    return;
+  }
+  rememberedSchedulerBounds = { x, y };
+}
+
+function rememberEditWindowSize() {
+  if (suppressEditSizeRemember || currentWindowMode !== 'edit' || !isLiveWindow(mainWindow)) return;
+  if (schedulerEditBounds) {
+    rememberSchedulerBounds(true);
+    return;
+  }
+  const bounds = mainWindow.getBounds();
+  const limits = WINDOW_SIZES.edit;
+  const width = Math.round(bounds.width);
+  const height = Math.round(bounds.height);
+  if (width < limits.minWidth || height < limits.minHeight) return;
+  rememberedEditSize = { width, height };
+}
+
+function pauseEditSizeRemember() {
+  suppressEditSizeRemember = true;
+  if (editSizeRememberTimer) clearTimeout(editSizeRememberTimer);
+  editSizeRememberTimer = setTimeout(() => {
+    editSizeRememberTimer = null;
+    suppressEditSizeRemember = false;
+  }, 150);
+}
+
+function cancelSchedulerDragNudge() {
+  if (schedulerDragNudgeTimer) {
+    clearTimeout(schedulerDragNudgeTimer);
+    schedulerDragNudgeTimer = null;
+  }
+  if (schedulerDragRestoreTimer) {
+    clearTimeout(schedulerDragRestoreTimer);
+    schedulerDragRestoreTimer = null;
+  }
+}
+
+function roundedWindowBounds(bounds) {
+  return {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height),
+  };
+}
+
+function boundsSizeMatches(a, b) {
+  return Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+}
+
+function nudgeSchedulerBoundsByOnePixel(bounds) {
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const fitsWider = bounds.x + bounds.width < area.x + area.width - 1;
+  const fitsTaller = bounds.y + bounds.height < area.y + area.height - 1;
+  // Grow first so the snap-back does not dip under the scheduler minimum.
+  // Shrink only when the work area has no room to grow.
+  if (fitsWider) return { ...bounds, width: bounds.width + 1 };
+  if (fitsTaller) return { ...bounds, height: bounds.height + 1 };
+  if (bounds.width > WINDOW_SIZES.edit.minWidth) return { ...bounds, width: bounds.width - 1 };
+  return { ...bounds, height: Math.max(WINDOW_SIZES.edit.minHeight, bounds.height - 1) };
+}
+
+function scheduleSchedulerDragRegionNudge(expected) {
+  cancelSchedulerDragNudge();
+  const target = roundedWindowBounds(expected);
+  schedulerDragNudgeTimer = setTimeout(() => {
+    schedulerDragNudgeTimer = null;
+    refreshSchedulerDragRegions(target);
+  }, SCHEDULER_DRAG_NUDGE_MS);
+}
+
+function refreshSchedulerDragRegions(expected) {
+  if (!isLiveWindow(mainWindow) || !schedulerEditBounds || currentWindowMode !== 'edit') return;
+  const current = roundedWindowBounds(mainWindow.getBounds());
+  // A resize during the wait means the user already refreshed drag regions.
+  if (!boundsSizeMatches(current, expected)) return;
+  const restore = current;
+  const nudged = nudgeSchedulerBoundsByOnePixel(restore);
+  if (nudged.width === restore.width && nudged.height === restore.height) return;
+  const [minWidth, minHeight] = mainWindow.getMinimumSize();
+  const relaxed = nudged.width < minWidth || nudged.height < minHeight;
+  // Chromium drops -webkit-app-region hit testing after a programmatic
+  // setBounds until the next real size change. Grow or shrink by 1px, then
+  // put the scheduler bounds back. Keep that pair off the remembered sizes.
+  pauseEditSizeRemember();
+  if (relaxed) {
+    mainWindow.setMinimumSize(Math.min(minWidth, nudged.width), Math.min(minHeight, nudged.height));
+  }
+  mainWindow.setBounds(nudged, false);
+  schedulerDragRestoreTimer = setTimeout(() => {
+    schedulerDragRestoreTimer = null;
+    if (!isLiveWindow(mainWindow) || !schedulerEditBounds || currentWindowMode !== 'edit') return;
+    const after = roundedWindowBounds(mainWindow.getBounds());
+    if (boundsSizeMatches(after, nudged) || boundsSizeMatches(after, restore)) {
+      pauseEditSizeRemember();
+      mainWindow.setResizable(true);
+      mainWindow.setBounds(restore, false);
+    }
+    if (relaxed) mainWindow.setMinimumSize(minWidth, minHeight);
+  }, 32);
+}
+
+function schedulerMinimumSize(areaWidth, areaHeight) {
+  return {
+    width: Math.max(1, Math.min(SCHEDULER_MIN_WIDTH, Math.round(areaWidth))),
+    height: Math.max(1, Math.min(SCHEDULER_MIN_HEIGHT, Math.round(areaHeight))),
+  };
+}
+
+function floorSchedulerDimensions(width, height, areaWidth, areaHeight) {
+  const areaW = Math.max(0, Math.round(areaWidth));
+  const areaH = Math.max(0, Math.round(areaHeight));
+  const floor = schedulerMinimumSize(areaW, areaH);
+  return {
+    width: Math.min(areaW, Math.max(Math.round(width), floor.width)),
+    height: Math.min(areaH, Math.max(Math.round(height), floor.height)),
+  };
+}
+
+function applySchedulerWindowMin(area) {
+  if (!isLiveWindow(mainWindow)) return;
+  if (!schedulerPreviousMinSize) {
+    schedulerPreviousMinSize = mainWindow.getMinimumSize();
+  }
+  const floor = schedulerMinimumSize(area.width, area.height);
+  mainWindow.setMinimumSize(floor.width, floor.height);
+}
+
+function clearSchedulerWindowMin() {
+  const previous = schedulerPreviousMinSize;
+  schedulerPreviousMinSize = null;
+  if (!isLiveWindow(mainWindow) || currentWindowMode !== 'edit') return;
+  if (previous && previous[0] > 0 && previous[1] > 0) {
+    mainWindow.setMinimumSize(previous[0], previous[1]);
+    return;
+  }
+  mainWindow.setMinimumSize(WINDOW_SIZES.edit.minWidth, WINDOW_SIZES.edit.minHeight);
+}
+
+function clampSchedulerOpenBounds(bounds, area) {
+  const { width, height } = floorSchedulerDimensions(bounds.width, bounds.height, area.width, area.height);
+  const maxX = area.x + area.width - width;
+  const maxY = area.y + area.height - height;
+  return {
+    x: Math.round(Math.max(area.x, Math.min(Math.round(bounds.x), maxX))),
+    y: Math.round(Math.max(area.y, Math.min(Math.round(bounds.y), maxY))),
+    width,
+    height,
+  };
+}
+
+function expandWindowForScheduler() {
+  if (!isLiveWindow(mainWindow) || currentWindowMode !== 'edit') return false;
+  if (schedulerEditBounds) return true;
+  const bounds = mainWindow.getBounds();
+  schedulerEditBounds = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+  };
+  const remembered = rememberedSchedulerBounds;
+  const hasSize = !!(remembered && Number.isFinite(remembered.width) && Number.isFinite(remembered.height));
+  const hasPosition = !!(remembered && Number.isFinite(remembered.x) && Number.isFinite(remembered.y));
+  let next;
+  let area;
+  if (!hasSize && !hasPosition) {
+    area = getMainDisplay().workArea;
+    const { x: areaX, y: areaY, width: areaWidth, height: areaHeight } = area;
+    const { width, height } = floorSchedulerDimensions(
+      SCHEDULER_OPEN_WIDTH,
+      SCHEDULER_OPEN_HEIGHT,
+      areaWidth,
+      areaHeight,
+    );
+    let x = Math.round(bounds.x + (bounds.width - width) / 2);
+    let y = bounds.y;
+    if (x < areaX) x = areaX;
+    if (x + width > areaX + areaWidth) x = areaX + areaWidth - width;
+    if (y < areaY) y = areaY;
+    if (y + height > areaY + areaHeight) y = areaY + areaHeight - height;
+    next = {
+      x: Math.round(x),
+      y: Math.round(y),
+      width,
+      height,
+    };
+  } else if (!hasSize) {
+    area = screen.getDisplayNearestPoint({ x: remembered.x, y: remembered.y }).workArea;
+    next = clampSchedulerOpenBounds({
+      x: remembered.x,
+      y: remembered.y,
+      width: SCHEDULER_OPEN_WIDTH,
+      height: SCHEDULER_OPEN_HEIGHT,
+    }, area);
+  } else {
+    const originX = hasPosition ? remembered.x : bounds.x;
+    const originY = hasPosition ? remembered.y : bounds.y;
+    area = screen.getDisplayNearestPoint({
+      x: originX + remembered.width / 2,
+      y: originY + remembered.height / 2,
+    }).workArea;
+    next = clampSchedulerOpenBounds({
+      x: hasPosition ? remembered.x : Math.round(bounds.x + (bounds.width - remembered.width) / 2),
+      y: hasPosition ? remembered.y : bounds.y,
+      width: remembered.width,
+      height: remembered.height,
+    }, area);
+  }
+  pauseEditSizeRemember();
+  mainWindow.setMaximumSize(10000, 10000);
+  mainWindow.setResizable(true);
+  mainWindow.setBounds(next, false);
+  applySchedulerWindowMin(area);
+  scheduleSchedulerDragRegionNudge(mainWindow.getBounds());
+  return true;
+}
+
+function restoreWindowAfterScheduler() {
+  cancelSchedulerDragNudge();
+  if (!isLiveWindow(mainWindow) || !schedulerEditBounds) return false;
+  const bounds = schedulerEditBounds;
+  pauseEditSizeRemember();
+  clearSchedulerWindowMin();
+  if (currentWindowMode === 'edit') {
+    mainWindow.setBounds({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    }, false);
+  }
+  schedulerEditBounds = null;
+  return true;
+}
+
+function resolveFramedWindowSize(mode, size, areaWidth, areaHeight) {
+  const preferred = mode === 'edit' && rememberedEditSize ? rememberedEditSize : size;
+  return {
+    width: Math.max(size.minWidth, Math.min(preferred.width, areaWidth)),
+    height: Math.max(size.minHeight, Math.min(preferred.height, areaHeight)),
+  };
+}
+
 function applyWindowSize(mode, options = {}) {
   if (!isLiveWindow(mainWindow)) return;
   currentWindowMode = mode;
@@ -1148,10 +1430,12 @@ function applyWindowSize(mode, options = {}) {
     mainWindow.setMinimumSize(size.minWidth, size.minHeight);
     mainWindow.setResizable(size.resizable);
     mainWindow.setBackgroundColor('#00000000');
-    const width = size.width;
-    const height = size.height;
+    const framed = resolveFramedWindowSize(mode, size, areaWidth, areaHeight);
+    const width = framed.width;
+    const height = framed.height;
     const x = Math.round(areaX + (areaWidth - width) / 2);
     const y = Math.round(areaY + (areaHeight - height) / 2);
+    pauseEditSizeRemember();
     mainWindow.setBounds({ x, y, width, height }, false);
   }
 
@@ -1268,6 +1552,7 @@ function createWindow() {
   });
 
   attachFocusMoveListener();
+  mainWindow.on('resized', rememberEditWindowSize);
 
   mainWindow.loadFile('index.html');
 
@@ -1281,6 +1566,7 @@ function createWindow() {
     designSprintClickThrough = false;
     designSprintForwardMouse = false;
     designSprintToastCapture = false;
+    schedulerPreviousMinSize = null;
     destroyOverlayWindow();
     destroyDrawerOverlayWindow();
     mainWindow = null;
@@ -1376,6 +1662,10 @@ ipcMain.handle('set-window-mode', (_event, mode, options = {}) => {
   applyWindowSize(mode, options);
   return true;
 });
+
+ipcMain.handle('set-scheduler-window', (_event, open) => (
+  open ? expandWindowForScheduler() : restoreWindowAfterScheduler()
+));
 
 ipcMain.handle('set-window-buttons-visible', (_event, visible) => {
   if (process.platform !== 'darwin' || !isLiveWindow(mainWindow)) return false;

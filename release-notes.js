@@ -1,4 +1,46 @@
 const RELEASES = {
+  '1.0.24': {
+    releasedAt: '2026-12-15',
+    slides: [
+      {
+        title: 'The Scheduler',
+        description: 'It opens full screen, with a now line that moves with the clock. Color a task and that color follows it onto the sprint bar, so you can see what\'s next.',
+      },
+      {
+        title: 'Shape the day',
+        description: 'Draw, drag, swap, rename, recolor, and add subtasks without leaving the screen. Start sprint and the day runs in that order.',
+      },
+      {
+        title: 'Monday through Sunday',
+        description: 'Plan the whole week. Drag a task to any day and its time and length come with it. Today stays lit, and This week brings you back.',
+      },
+      {
+        title: 'Bug fixes and under the hood improvements',
+        description: 'Dates stay with every task, completed schedules stay in your history, and polish landed across sessions and the sprint bar.',
+      },
+    ],
+  },
+  '1.0.23': {
+    releasedAt: '2026-12-08',
+    slides: [
+      {
+        title: 'Plan the whole week',
+        description: 'Seven days in the Scheduler. Same lanes, Monday through Sunday. Today stays lit, and you can jump back to this week anytime.',
+      },
+      {
+        title: 'Drag any day',
+        description: 'Pull a task onto Tuesday, or off a chip onto Thursday. The time and the length come with it.',
+      },
+      {
+        title: 'Start that day',
+        description: 'Hit play on a row and those tasks become the sprint, in order. A running sprint asks before it gets replaced.',
+      },
+      {
+        title: 'Bug fixes and under the hood improvements',
+        description: 'Dates stick with each task, today\'s schedule stays put, and the day Scheduler still works the way it did.',
+      },
+    ],
+  },
   '1.0.22': {
     releasedAt: '2026-12-05',
     slides: [
