@@ -74,7 +74,8 @@ function isInvoiceLogo(value) {
   return typeof value === 'string' && value.startsWith('data:image/');
 }
 
-function createDataStore(app) {
+function createDataStore(app, hooks = {}) {
+  const onFullSave = typeof hooks.onFullSave === 'function' ? hooks.onFullSave : null;
   let lastDocumentsBackupAt = null;
   let pendingDocumentsContent = null;
   let documentsBackupTimer = null;
@@ -435,6 +436,8 @@ function createDataStore(app) {
       invoiceSettings: invoiceSettingsForDisk(data.invoiceSettings),
       progressSavedAt: Date.now(),
     };
+    delete stamped.scheduleApiToken;
+    delete stamped.pushToken;
     const content = JSON.stringify(stamped, null, 2);
     const primaryPath = getPrimaryPath();
     const rotateBackupsOnSave = options.rotateBackups !== false;
@@ -442,6 +445,16 @@ function createDataStore(app) {
     atomicWriteSync(primaryPath, content);
     clearProgressFile();
     scheduleDocumentsBackup(content);
+    if (onFullSave) {
+      try {
+        const forHook = { ...data };
+        delete forHook.scheduleApiToken;
+        delete forHook.pushToken;
+        onFullSave(forHook);
+      } catch (err) {
+        console.error('Full save hook failed:', err);
+      }
+    }
     return content;
   }
 

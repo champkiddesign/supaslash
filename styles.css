@@ -2174,6 +2174,10 @@ body.app-license-locked #focus-view {
   animation: saved-for-later-toast-timer var(--saved-for-later-toast-ms, 4s) linear forwards;
 }
 
+.app-toast {
+  z-index: 360;
+}
+
 @keyframes saved-for-later-toast-timer {
   from { --toast-remain: 100%; }
   to { --toast-remain: 0%; }
@@ -6913,6 +6917,61 @@ button.gantt-week-day:hover,
   border-color: var(--accent);
   color: var(--accent);
   background: rgba(255, 85, 0, 0.08);
+}
+
+.schedule-api-settings {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--edit-scale));
+}
+
+.schedule-api-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--edit-scale));
+}
+
+.schedule-api-field-label {
+  font-family: var(--sans);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--edit-muted);
+}
+
+.schedule-api-field-input {
+  width: 100%;
+  padding: calc(6px * var(--edit-scale)) calc(8px * var(--edit-scale));
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--edit-task-text);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: calc(var(--radius) - 4px);
+  outline: none;
+}
+
+.schedule-api-field-input:focus {
+  border-color: var(--accent);
+}
+
+.schedule-api-status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.schedule-api-status--error {
+  color: var(--accent);
+}
+
+.schedule-api-sync {
+  align-self: flex-start;
+  width: auto;
+  padding: calc(8px * var(--edit-scale)) calc(12px * var(--edit-scale));
 }
 
 .pomodoro-modal-desc {

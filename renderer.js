@@ -48,6 +48,7 @@ const state = {
     designSprints: false,
     pomodoro: false,
     scheduler: false,
+    scheduleApi: false,
   },
   pomodoro: {
     workMs: 25 * 60 * 1000,
@@ -94,6 +95,8 @@ const state = {
   weekWindowEndMinutes: null,
   sideEvents: [],
   recentGanttColors: [],
+  scheduleApiUrl: '',
+  scheduleApiUnlocked: false,
 };
 
 const licenseState = {
@@ -214,6 +217,7 @@ const plannedSessionsCollapseAllBtn = document.getElementById('planned-sessions-
 const plannedSessionsSavedBtn = document.getElementById('planned-sessions-saved-btn');
 const plannedSessionsHeading = document.getElementById('planned-sessions-heading');
 const savedForLaterToast = document.getElementById('saved-for-later-toast');
+const appToast = document.getElementById('app-toast');
 const plannedSessionsFilterBtn = document.getElementById('planned-sessions-filter-btn');
 const plannedSessionsFilterMenu = document.getElementById('planned-sessions-filter-menu');
 const planSessionBtn = document.getElementById('plan-session-btn');
@@ -4587,6 +4591,25 @@ function syncSavedForLaterChrome() {
     button.setAttribute('aria-pressed', savedForLaterView ? 'true' : 'false');
     button.classList.toggle('planned-sessions-saved-btn--active', savedForLaterView);
   });
+}
+
+let appToastTimer = null;
+
+function showAppToast(message) {
+  if (!appToast) return;
+  if (appToastTimer) clearTimeout(appToastTimer);
+  appToast.textContent = message;
+  appToast.style.setProperty('--saved-for-later-toast-ms', `${SAVED_FOR_LATER_TOAST_MS}ms`);
+  appToast.classList.remove('is-shown');
+  appToast.setAttribute('aria-hidden', 'true');
+  void appToast.offsetWidth;
+  appToast.classList.add('is-shown');
+  appToast.setAttribute('aria-hidden', 'false');
+  appToastTimer = setTimeout(() => {
+    appToastTimer = null;
+    appToast.classList.remove('is-shown');
+    appToast.setAttribute('aria-hidden', 'true');
+  }, SAVED_FOR_LATER_TOAST_MS);
 }
 
 function showSavedForLaterToast() {
@@ -11825,6 +11848,8 @@ function buildPersistPayload() {
     recentGanttColors: normalizeRecentGanttColors(state.recentGanttColors),
     sideEvents: normalizeSideEvents(state.sideEvents),
     labsFeatures: state.labsFeatures,
+    scheduleApiUrl: typeof state.scheduleApiUrl === 'string' ? state.scheduleApiUrl.trim() : '',
+    scheduleApiUnlocked: !!state.scheduleApiUnlocked,
     quickStartRateSettings: state.quickStartRateSettings,
   };
 }
@@ -19561,6 +19586,10 @@ function closeTemplatesModal() {
   templateEditorState = null;
 }
 
+// Hidden until option-click on the Labs title, unless this is flipped on.
+// Keep in sync with SCHEDULE_API_PUBLIC in main.js.
+const SCHEDULE_API_PUBLIC = false;
+
 const LABS_FEATURES = [
   {
     id: 'scheduler',
@@ -19597,6 +19626,11 @@ const LABS_FEATURES = [
     title: 'Pomodoro',
     description: 'Take an automatic break during focus after a set amount of work time. The break keeps its own clock, so it starts even when the current task still has time left. Open Pomodoro in the settings menu to name the break and set how long it lasts. Skip ends it early.',
   },
+  {
+    id: 'scheduleApi',
+    title: 'Schedule API',
+    description: 'Send a read-only copy of your schedule to your schedule Worker. Nothing is read back.',
+  },
 ];
 const LABS_FEATURES_STORAGE_KEY = 'supaslash-labs-features';
 
@@ -19610,6 +19644,7 @@ function normalizeLabsFeatures(saved) {
     designSprints: !!source.designSprints,
     pomodoro: !!source.pomodoro,
     scheduler: !!source.scheduler || !!source.weekScheduler,
+    scheduleApi: !!source.scheduleApi,
   };
 }
 
@@ -19705,7 +19740,7 @@ function setLabsFeatureEnabled(featureId, enabled) {
     if (state.mode === 'edit') renderEditView();
   }
 
-  persist();
+  persist(featureId === 'scheduleApi' ? { progressOnly: false } : undefined);
   syncOpenSessionDrawer();
   if (state.fullscreenTaskPanelOpen) {
     renderSessionDrawer();
@@ -19713,10 +19748,81 @@ function setLabsFeatureEnabled(featureId, enabled) {
   renderLabsModal();
 }
 
+let scheduleApiHasToken = false;
+let scheduleApiSyncing = false;
+let scheduleApiStatus = { lastSyncedAt: null, lastError: null };
+let scheduleApiTokenWrite = Promise.resolve();
+let scheduleApiPersist = Promise.resolve();
+
+function isScheduleApiVisible() {
+  return SCHEDULE_API_PUBLIC || !!state.scheduleApiUnlocked;
+}
+
+function formatScheduleApiStatus(status) {
+  if (status?.lastError) return `Last synced — ${status.lastError}`;
+  if (status?.lastSyncedAt) {
+    const date = new Date(status.lastSyncedAt);
+    if (!Number.isNaN(date.getTime())) {
+      const time = date.toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+      return `Last synced ${time}`;
+    }
+  }
+  return 'Last synced —';
+}
+
+function updateScheduleApiStatusLine() {
+  const line = labsModalBody?.querySelector('[data-schedule-api-status]');
+  if (!line) return;
+  line.textContent = scheduleApiSyncing ? 'Syncing…' : formatScheduleApiStatus(scheduleApiStatus);
+  line.classList.toggle('schedule-api-status--error', !scheduleApiSyncing && !!scheduleApiStatus?.lastError);
+  const button = labsModalBody.querySelector('[data-schedule-api-sync]');
+  if (button) {
+    button.disabled = scheduleApiSyncing;
+    button.textContent = scheduleApiSyncing ? 'Syncing…' : 'Sync now';
+  }
+  const tokenInput = labsModalBody.querySelector('[data-schedule-api-token]');
+  if (tokenInput && document.activeElement !== tokenInput && !tokenInput.value) {
+    tokenInput.placeholder = scheduleApiHasToken ? 'Token saved' : 'Push token';
+  }
+}
+
+function applyScheduleApiStatus(status) {
+  scheduleApiStatus = {
+    lastSyncedAt: status?.lastSyncedAt || null,
+    lastError: status?.lastError || null,
+  };
+  updateScheduleApiStatusLine();
+}
+
+function scheduleApiSettingsMarkup() {
+  const status = formatScheduleApiStatus(scheduleApiStatus);
+  const placeholder = scheduleApiHasToken ? 'Token saved' : 'Push token';
+  return `
+    <div class="schedule-api-settings">
+      <label class="schedule-api-field">
+        <span class="schedule-api-field-label">Worker URL</span>
+        <input class="schedule-api-field-input" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://" data-schedule-api-url aria-label="Worker URL" />
+      </label>
+      <label class="schedule-api-field">
+        <span class="schedule-api-field-label">Push token</span>
+        <input class="schedule-api-field-input" type="password" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(placeholder)}" data-schedule-api-token aria-label="Push token" />
+      </label>
+      <p class="schedule-api-status${scheduleApiStatus?.lastError ? ' schedule-api-status--error' : ''}" data-schedule-api-status>${escapeHtml(status)}</p>
+      <button type="button" class="clear-session-modal-btn schedule-api-sync" data-schedule-api-sync${scheduleApiSyncing ? ' disabled' : ''}>${scheduleApiSyncing ? 'Syncing…' : 'Sync now'}</button>
+    </div>
+  `;
+}
+
 function renderLabsModal() {
   if (!labsModalBody) return;
-  labsModalBody.innerHTML = LABS_FEATURES.map((feature) => {
+  const features = LABS_FEATURES.filter((feature) => feature.id !== 'scheduleApi' || isScheduleApiVisible());
+  labsModalBody.innerHTML = features.map((feature) => {
     const enabled = isLabsFeatureEnabled(feature.id);
+    const settings = feature.id === 'scheduleApi' && enabled ? scheduleApiSettingsMarkup() : '';
     return `
       <div class="labs-feature">
         <div class="labs-feature-header">
@@ -19730,13 +19836,83 @@ function renderLabsModal() {
           >${enabled ? 'On' : 'Off'}</button>
         </div>
         <p class="labs-feature-desc">${escapeHtml(feature.description)}</p>
+        ${settings}
       </div>
     `;
   }).join('');
+  const urlInput = labsModalBody.querySelector('[data-schedule-api-url]');
+  if (urlInput) urlInput.value = state.scheduleApiUrl || '';
 }
 
-function openLabsModal() {
+function commitScheduleApiUrl(value) {
+  const next = typeof value === 'string' ? value.trim() : '';
+  if (next === (state.scheduleApiUrl || '')) return scheduleApiPersist;
+  state.scheduleApiUrl = next;
+  scheduleApiPersist = persist({ progressOnly: false });
+  return scheduleApiPersist;
+}
+
+function commitScheduleApiToken(input) {
+  if (!input) return scheduleApiTokenWrite;
+  const value = input.value.trim();
+  if (!value) return scheduleApiTokenWrite;
+  input.value = '';
+  scheduleApiTokenWrite = window.slashIt.scheduleApi.setToken(value).then((result) => {
+    if (result?.ok) {
+      scheduleApiHasToken = true;
+      input.placeholder = 'Token saved';
+      return;
+    }
+    applyScheduleApiStatus({
+      ...scheduleApiStatus,
+      lastError: result?.error || 'Could not save the push token.',
+    });
+  }).catch(() => {
+    applyScheduleApiStatus({
+      ...scheduleApiStatus,
+      lastError: 'Could not save the push token.',
+    });
+  });
+  return scheduleApiTokenWrite;
+}
+
+async function syncScheduleApiNow() {
+  const urlInput = labsModalBody?.querySelector('[data-schedule-api-url]');
+  const tokenInput = labsModalBody?.querySelector('[data-schedule-api-token]');
+  if (urlInput) commitScheduleApiUrl(urlInput.value);
+  if (tokenInput) commitScheduleApiToken(tokenInput);
+  scheduleApiSyncing = true;
+  updateScheduleApiStatusLine();
+  try {
+    await scheduleApiTokenWrite;
+    await scheduleApiPersist;
+    const status = await window.slashIt.scheduleApi.syncNow();
+    scheduleApiSyncing = false;
+    applyScheduleApiStatus(status);
+  } catch {
+    scheduleApiSyncing = false;
+    applyScheduleApiStatus({
+      ...scheduleApiStatus,
+      lastError: 'Sync failed.',
+    });
+  }
+}
+
+async function openLabsModal() {
   hideSettingsMenu();
+  try {
+    const api = window.slashIt.scheduleApi;
+    if (api) {
+      const [status, tokenState] = await Promise.all([
+        api.getStatus(),
+        api.hasToken(),
+      ]);
+      if (status) applyScheduleApiStatus(status);
+      scheduleApiHasToken = !!tokenState?.hasToken;
+    }
+  } catch {
+    // The status line updates when the main process replies.
+  }
   renderLabsModal();
   labsModal.classList.remove('hidden');
 }
@@ -19746,12 +19922,32 @@ function closeLabsModal() {
 }
 
 function handleLabsModalClick(event) {
+  const title = event.target.closest('#labs-modal-title');
+  if (title && event.altKey) {
+    event.preventDefault();
+    state.scheduleApiUnlocked = !state.scheduleApiUnlocked;
+    scheduleApiPersist = persist({ progressOnly: false });
+    renderLabsModal();
+    showAppToast(state.scheduleApiUnlocked ? 'Schedule API unlocked' : 'Schedule API hidden');
+    return;
+  }
+  if (event.target.closest('[data-schedule-api-sync]')) {
+    event.preventDefault();
+    void syncScheduleApiNow();
+    return;
+  }
   const toggle = event.target.closest('[data-labs-feature]');
   if (!toggle) return;
   const featureId = toggle.getAttribute('data-labs-feature');
   if (!featureId) return;
+  if (featureId === 'scheduleApi' && !isScheduleApiVisible()) return;
   setLabsFeatureEnabled(featureId, !isLabsFeatureEnabled(featureId));
 }
+
+window.slashIt?.scheduleApi?.onStatusChanged((status) => {
+  scheduleApiSyncing = false;
+  applyScheduleApiStatus(status);
+});
 
 function collectListEditorTasks() {
   const rows = templatesModalBody?.querySelectorAll('#template-editor-list-tasks > [data-task-row]') || [];
@@ -19993,6 +20189,8 @@ function applySavedData(saved, { mergeLabsFromLocal = true } = {}) {
   state.weekWindowEndMinutes = weekWindow.windowEndMinutes;
   state.recentGanttColors = normalizeRecentGanttColors(saved.recentGanttColors);
   state.sideEvents = normalizeSideEvents(saved.sideEvents);
+  state.scheduleApiUrl = typeof saved.scheduleApiUrl === 'string' ? saved.scheduleApiUrl.trim() : '';
+  state.scheduleApiUnlocked = !!saved.scheduleApiUnlocked;
   if (saved.onboardingCompleted === true) {
     state.onboardingCompleted = true;
   } else if (saved.onboardingCompleted === false) {
@@ -21846,6 +22044,19 @@ labsCloseBtn?.addEventListener('click', closeLabsModal);
 labsModal?.addEventListener('click', (e) => {
   if (e.target === labsModal) closeLabsModal();
   else handleLabsModalClick(e);
+});
+labsModal?.addEventListener('focusout', (event) => {
+  if (event.target.matches?.('[data-schedule-api-url]')) commitScheduleApiUrl(event.target.value);
+  if (event.target.matches?.('[data-schedule-api-token]')) commitScheduleApiToken(event.target);
+});
+labsModal?.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+  const field = event.target.closest?.('[data-schedule-api-url], [data-schedule-api-token]');
+  if (!field) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (field.matches('[data-schedule-api-url]')) commitScheduleApiUrl(field.value);
+  if (field.matches('[data-schedule-api-token]')) commitScheduleApiToken(field);
 });
 pomodoroCloseBtn?.addEventListener('click', closePomodoroModal);
 pomodoroModal?.addEventListener('click', (event) => {

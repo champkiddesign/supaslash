@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, nativeImage, dialog, shell, Menu, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, nativeImage, dialog, shell, Menu, globalShortcut, safeStorage, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -34,6 +34,15 @@ if (process.platform === 'darwin' && !app.isPackaged) {
 }
 
 const { createDataStore } = require('./data-store');
+const {
+  buildScheduleFeed,
+  isSchedulePushEnabled,
+  pushScheduleFeed,
+  writeScheduleToken,
+  readScheduleToken,
+  hasScheduleToken,
+  clearScheduleToken,
+} = require('./schedule-feed');
 const { createAttachmentStore } = require('./attachment-store');
 const { createLicenseStore } = require('./license-store');
 const { createLicenseService } = require('./license-service');
@@ -135,7 +144,7 @@ const SCHEDULER_OPEN_HEIGHT = 900;
 const SCHEDULER_MIN_WIDTH = 800;
 const SCHEDULER_MIN_HEIGHT = 560;
 
-const dataStore = createDataStore(app);
+const dataStore = createDataStore(app, { onFullSave: noteScheduleFullSave });
 const attachmentStore = createAttachmentStore(() => app.getPath('userData'));
 
 const linkPreviewCache = new Map();
@@ -1587,6 +1596,7 @@ app.whenReady().then(() => {
   licenseService.validateStoredLicense().catch((err) => {
     console.error('Failed to validate license on startup:', err);
   });
+  scheduleMidnightPush();
 
   app.on('activate', () => {
     if (isQuittingForUpdate()) return;
@@ -1875,7 +1885,336 @@ ipcMain.handle('license:open-checkout', async () => {
   return { ok: true };
 });
 
-ipcMain.handle('load-data', () => dataStore.loadData());
+// Keep in sync with SCHEDULE_API_PUBLIC in renderer.js.
+const SCHEDULE_API_PUBLIC = false;
+const SCHEDULE_PUSH_DEBOUNCE_MS = 5000;
+const SCHEDULE_PUSH_RETRY_MS = 3 * 60 * 1000;
+
+let latestScheduleData = null;
+let scheduleNeedsSync = false;
+let scheduleLastSyncedAt = null;
+let scheduleLastError = null;
+let scheduleDebounceTimer = null;
+let scheduleRetryTimer = null;
+let scheduleMidnightTimer = null;
+let schedulePushRunning = false;
+let schedulePushAgain = false;
+let schedulePushWaiters = [];
+let scheduleLaunchPushPending = true;
+
+function scheduleUserDataPath() {
+  return app.getPath('userData');
+}
+
+function getScheduleStatus() {
+  return {
+    lastSyncedAt: scheduleLastSyncedAt,
+    lastError: scheduleLastError,
+  };
+}
+
+function broadcastScheduleStatus() {
+  if (!isLiveWindow(mainWindow)) return;
+  try {
+    mainWindow.webContents.send('schedule-api:status-changed', getScheduleStatus());
+  } catch (err) {
+    console.error('Failed to send schedule status:', err);
+  }
+}
+
+function scheduleApiIsActive(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (!(SCHEDULE_API_PUBLIC || data.scheduleApiUnlocked)) return false;
+  const labs = data.labsFeatures;
+  return !!(labs && typeof labs === 'object' && labs.scheduleApi);
+}
+
+function scheduleApiUrlOf(data) {
+  return typeof data?.scheduleApiUrl === 'string' ? data.scheduleApiUrl.trim() : '';
+}
+
+function scheduleTokenIsSet() {
+  try {
+    return hasScheduleToken(scheduleUserDataPath(), safeStorage);
+  } catch {
+    return false;
+  }
+}
+
+function readScheduleTokenOrEmpty() {
+  try {
+    return readScheduleToken(scheduleUserDataPath(), safeStorage);
+  } catch (err) {
+    console.error('Failed to read schedule token:', err);
+    return '';
+  }
+}
+
+function canPushSchedule(data) {
+  if (!scheduleApiIsActive(data) || !scheduleApiUrlOf(data)) return false;
+  return isSchedulePushEnabled(data, {
+    isPublic: SCHEDULE_API_PUBLIC,
+    hasToken: scheduleTokenIsSet(),
+  });
+}
+
+function scheduleConfigError(data) {
+  if (!scheduleApiIsActive(data)) return 'Schedule API is off.';
+  if (!scheduleApiUrlOf(data)) return 'Add a Worker URL.';
+  if (!scheduleTokenIsSet()) return 'Add a push token.';
+  return 'Schedule API is not ready.';
+}
+
+function formatSchedulePushError(err) {
+  if (!err) return 'Sync failed.';
+  if (err.name === 'AbortError') return 'Sync timed out.';
+  const message = typeof err.message === 'string' ? err.message.replace(/\s+/g, ' ').trim() : '';
+  if (!message || message === 'Failed to fetch' || message === 'fetch failed') {
+    return "Couldn't reach the Worker.";
+  }
+  return message.slice(0, 180);
+}
+
+function clearScheduleDebounce() {
+  if (!scheduleDebounceTimer) return;
+  clearTimeout(scheduleDebounceTimer);
+  scheduleDebounceTimer = null;
+}
+
+function stopScheduleRetry() {
+  if (!scheduleRetryTimer) return;
+  clearInterval(scheduleRetryTimer);
+  scheduleRetryTimer = null;
+}
+
+function armScheduleRetry() {
+  if (scheduleRetryTimer) return;
+  scheduleRetryTimer = setInterval(() => {
+    try {
+      if (!scheduleNeedsSync) {
+        stopScheduleRetry();
+        return;
+      }
+      requestSchedulePush({ immediate: true });
+    } catch (err) {
+      console.error('Schedule retry failed:', err);
+    }
+  }, SCHEDULE_PUSH_RETRY_MS);
+}
+
+function ensureLatestScheduleData() {
+  if (latestScheduleData) return latestScheduleData;
+  try {
+    latestScheduleData = dataStore.loadData();
+  } catch (err) {
+    console.error('Failed to load schedule for push:', err);
+  }
+  return latestScheduleData;
+}
+
+function noteScheduleFullSave(data) {
+  try {
+    latestScheduleData = data;
+    requestSchedulePush({ immediate: false });
+  } catch (err) {
+    console.error('Schedule save hook failed:', err);
+  }
+}
+
+function noteScheduleLoaded(data) {
+  try {
+    latestScheduleData = data;
+    if (!scheduleLaunchPushPending) return;
+    scheduleLaunchPushPending = false;
+    requestSchedulePush({ immediate: true });
+  } catch (err) {
+    console.error('Schedule launch push failed:', err);
+  }
+}
+
+function requestSchedulePush({ immediate = false } = {}) {
+  try {
+    ensureLatestScheduleData();
+    if (!canPushSchedule(latestScheduleData)) {
+      clearScheduleDebounce();
+      scheduleNeedsSync = false;
+      stopScheduleRetry();
+      return;
+    }
+    scheduleNeedsSync = true;
+    if (immediate) {
+      clearScheduleDebounce();
+      void runSchedulePush();
+      return;
+    }
+    clearScheduleDebounce();
+    scheduleDebounceTimer = setTimeout(() => {
+      scheduleDebounceTimer = null;
+      void runSchedulePush();
+    }, SCHEDULE_PUSH_DEBOUNCE_MS);
+  } catch (err) {
+    console.error('Failed to queue schedule push:', err);
+  }
+}
+
+function failSchedulePush(err) {
+  scheduleLastError = formatSchedulePushError(err);
+  if (!canPushSchedule(latestScheduleData)) {
+    scheduleNeedsSync = false;
+    stopScheduleRetry();
+  } else {
+    scheduleNeedsSync = true;
+    armScheduleRetry();
+  }
+  broadcastScheduleStatus();
+  console.error('Schedule push failed:', scheduleLastError);
+}
+
+async function doSchedulePush() {
+  const data = latestScheduleData;
+  if (!canPushSchedule(data)) {
+    scheduleNeedsSync = false;
+    stopScheduleRetry();
+    return;
+  }
+  const token = readScheduleTokenOrEmpty();
+  if (!token) {
+    failSchedulePush(new Error('Add a push token.'));
+    return;
+  }
+  try {
+    const feed = buildScheduleFeed(data, new Date());
+    await pushScheduleFeed(feed, scheduleApiUrlOf(data), token, (input, init) => net.fetch(input, init));
+    const stillCurrent = latestScheduleData === data && !scheduleDebounceTimer;
+    scheduleLastSyncedAt = Date.now();
+    scheduleLastError = null;
+    if (stillCurrent) {
+      scheduleNeedsSync = false;
+      stopScheduleRetry();
+    }
+    broadcastScheduleStatus();
+  } catch (err) {
+    failSchedulePush(err);
+  }
+}
+
+function runSchedulePush() {
+  return new Promise((resolve) => {
+    schedulePushWaiters.push(resolve);
+    if (schedulePushRunning) {
+      schedulePushAgain = true;
+      return;
+    }
+    void drainSchedulePush();
+  });
+}
+
+async function drainSchedulePush() {
+  if (schedulePushRunning) return;
+  schedulePushRunning = true;
+  try {
+    do {
+      schedulePushAgain = false;
+      try {
+        await doSchedulePush();
+      } catch (err) {
+        failSchedulePush(err);
+      }
+    } while (schedulePushAgain);
+  } finally {
+    schedulePushRunning = false;
+    const waiters = schedulePushWaiters;
+    schedulePushWaiters = [];
+    waiters.forEach((resolve) => resolve());
+  }
+}
+
+async function syncScheduleNow() {
+  try {
+    clearScheduleDebounce();
+    ensureLatestScheduleData();
+    if (!canPushSchedule(latestScheduleData)) {
+      scheduleLastError = scheduleConfigError(latestScheduleData);
+      scheduleNeedsSync = false;
+      stopScheduleRetry();
+      broadcastScheduleStatus();
+      return { ok: false, ...getScheduleStatus() };
+    }
+    scheduleNeedsSync = true;
+    await runSchedulePush();
+    return {
+      ok: !scheduleLastError && !scheduleNeedsSync,
+      ...getScheduleStatus(),
+    };
+  } catch (err) {
+    failSchedulePush(err);
+    return { ok: false, ...getScheduleStatus() };
+  }
+}
+
+function scheduleMidnightPush() {
+  if (scheduleMidnightTimer) clearTimeout(scheduleMidnightTimer);
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  const delay = Math.max(1000, next.getTime() - now.getTime());
+  scheduleMidnightTimer = setTimeout(() => {
+    scheduleMidnightTimer = null;
+    try {
+      requestSchedulePush({ immediate: true });
+    } catch (err) {
+      console.error('Midnight schedule push failed:', err);
+    }
+    scheduleMidnightPush();
+  }, delay);
+}
+
+ipcMain.handle('schedule-api:set-token', (_event, token) => {
+  try {
+    const value = typeof token === 'string' ? token.trim() : '';
+    if (!value) return { ok: false, error: 'Token is empty.' };
+    if (value.length > 4096) return { ok: false, error: 'Token is too long.' };
+    writeScheduleToken(scheduleUserDataPath(), value, safeStorage);
+    return { ok: true, hasToken: true };
+  } catch (err) {
+    console.error('Failed to store schedule token:', err);
+    return { ok: false, error: 'Could not save the push token.' };
+  }
+});
+
+ipcMain.handle('schedule-api:has-token', () => {
+  try {
+    return { hasToken: scheduleTokenIsSet() };
+  } catch {
+    return { hasToken: false };
+  }
+});
+
+ipcMain.handle('schedule-api:clear-token', () => {
+  try {
+    clearScheduleToken(scheduleUserDataPath());
+    return { ok: true, hasToken: false };
+  } catch (err) {
+    console.error('Failed to clear schedule token:', err);
+    return { ok: false, error: 'Could not clear the push token.' };
+  }
+});
+
+ipcMain.handle('schedule-api:sync-now', async () => {
+  try {
+    return await syncScheduleNow();
+  } catch (err) {
+    console.error('Schedule sync failed:', err);
+    return { ok: false, lastSyncedAt: scheduleLastSyncedAt, lastError: formatSchedulePushError(err) };
+  }
+});
+
+ipcMain.handle('schedule-api:get-status', () => getScheduleStatus());
+
+ipcMain.handle('load-data', () => {
+  const data = dataStore.loadData();
+  noteScheduleLoaded(data);
+  return data;
+});
 ipcMain.handle('save-data', (_event, data, options) => {
   dataStore.saveDataAsync(data, options);
   return true;
