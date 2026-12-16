@@ -19861,13 +19861,18 @@ function commitScheduleApiToken(input) {
     if (result?.ok) {
       scheduleApiHasToken = true;
       input.placeholder = 'Token saved';
+      if (scheduleApiStatus?.lastError && /push token|Keychain/i.test(scheduleApiStatus.lastError)) {
+        applyScheduleApiStatus({ ...scheduleApiStatus, lastError: null });
+      }
       return;
     }
+    input.value = value;
     applyScheduleApiStatus({
       ...scheduleApiStatus,
       lastError: result?.error || 'Could not save the push token.',
     });
   }).catch(() => {
+    input.value = value;
     applyScheduleApiStatus({
       ...scheduleApiStatus,
       lastError: 'Could not save the push token.',

@@ -125,6 +125,16 @@ function trimmedText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function blockTitle(item) {
+  const value = item?.text || item?.name || item?.title || 'Untitled';
+  const title = typeof value === 'string' ? value.trim() : String(value).trim();
+  return title || 'Untitled';
+}
+
+function isIsoInstant(value) {
+  return typeof value === 'string' && value.length > 0 && !Number.isNaN(Date.parse(value));
+}
+
 function subtasksLeft(task) {
   if (!Array.isArray(task?.subtasks)) return 0;
   return task.subtasks.filter((item) => {
@@ -165,8 +175,6 @@ function buildScheduleFeed(data, now = new Date()) {
   const today = dateKeyFromDate(nowDate);
   const rangeStartKey = addDays(today, -RANGE_DAYS_BEFORE);
   const rangeEndKey = addDays(today, RANGE_DAYS_AFTER);
-  const rangeStart = parseDateKey(rangeStartKey);
-  const rangeEnd = new Date(parseDateKey(addDays(rangeEndKey, 1)).getTime());
   const blocks = [];
 
   const sessions = Array.isArray(data?.plannedSessions) ? data.plannedSessions : [];
@@ -214,9 +222,9 @@ function buildScheduleFeed(data, now = new Date()) {
   return {
     schemaVersion: 1,
     generatedAt: formatLocalIso(nowDate),
-    timeZone: localTimeZone(),
-    rangeStart: formatLocalIso(rangeStart),
-    rangeEnd: formatLocalIso(rangeEnd),
+    timeZone: localTimeZone() || 'UTC',
+    rangeStart: rangeStartKey,
+    rangeEnd: rangeEndKey,
     blocks,
   };
 }
@@ -225,16 +233,15 @@ function taskBlock(task, { id, sourceList, today, rangeStartKey, rangeEndKey }) 
   if (!task || typeof task !== 'object' || task.freeTime) return null;
   const windowStartMinutes = integerMinutes(task.windowStartMinutes);
   const limitMs = positiveLimitMs(task.limitMs);
-  const title = trimmedText(task.text);
-  if (windowStartMinutes == null || limitMs == null || !title) return null;
+  if (windowStartMinutes == null || limitMs == null) return null;
   const date = parseDateKey(task.scheduledDate) ? task.scheduledDate : today;
-  if (date < rangeStartKey || date > rangeEndKey) return null;
+  if (!parseDateKey(date) || date < rangeStartKey || date > rangeEndKey) return null;
   const bounds = scheduleBounds(date, windowStartMinutes, limitMs);
   if (!bounds) return null;
-  return {
+  return finishBlock({
     id,
     kind: 'task',
-    title,
+    title: blockTitle(task),
     date,
     start: formatLocalIso(bounds.start),
     end: formatLocalIso(bounds.end),
@@ -242,10 +249,17 @@ function taskBlock(task, { id, sourceList, today, rangeStartKey, rangeEndKey }) 
     sideEvent: false,
     lane: null,
     completed: !!task.completed,
-    sourceList,
+    sourceList: typeof sourceList === 'string' && sourceList ? sourceList : 'Session',
     color: taskColor(task, date),
     subtasksLeft: subtasksLeft(task),
-  };
+  });
+}
+
+function finishBlock(block) {
+  if (!block || typeof block !== 'object') return null;
+  const title = typeof block.title === 'string' && block.title.trim() ? block.title.trim() : 'Untitled';
+  if (!parseDateKey(block.date) || !isIsoInstant(block.start) || !isIsoInstant(block.end)) return null;
+  return { ...block, title };
 }
 
 function sideEventBlock(event, index, rangeStartKey, rangeEndKey) {
@@ -253,16 +267,15 @@ function sideEventBlock(event, index, rangeStartKey, rangeEndKey) {
   const date = parseDateKey(event.scheduledDate) ? event.scheduledDate : null;
   const windowStartMinutes = integerMinutes(event.windowStartMinutes);
   const limitMs = positiveLimitMs(event.limitMs);
-  const title = trimmedText(event.text);
-  if (!date || windowStartMinutes == null || limitMs == null || !title) return null;
+  if (!date || windowStartMinutes == null || limitMs == null) return null;
   if (date < rangeStartKey || date > rangeEndKey) return null;
   const bounds = scheduleBounds(date, windowStartMinutes, limitMs);
   if (!bounds) return null;
   const id = trimmedText(event.id) || String(index);
-  return {
+  return finishBlock({
     id: `side:${id}`,
     kind: 'sideEvent',
-    title,
+    title: blockTitle(event),
     date,
     start: formatLocalIso(bounds.start),
     end: formatLocalIso(bounds.end),
@@ -273,7 +286,7 @@ function sideEventBlock(event, index, rangeStartKey, rangeEndKey) {
     sourceList: null,
     color: sideEventColor(event),
     subtasksLeft: 0,
-  };
+  });
 }
 
 function scheduleEndpoint(url) {
@@ -300,11 +313,44 @@ function defaultNetFetch(input, init) {
   return net.fetch(input, init);
 }
 
+function pushErrorText(value) {
+  if (typeof value === 'string') return value.trim();
+  if (value == null || value === '') return '';
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+async function workerPushError(response) {
+  const status = response && Number(response.status) ? Number(response.status) : 0;
+  let payload = null;
+  try {
+    const raw = typeof response?.text === 'function' ? await response.text() : '';
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = { detail: raw.trim() };
+      }
+    }
+  } catch {
+    payload = null;
+  }
+  const error = pushErrorText(payload?.error);
+  const detail = pushErrorText(payload?.detail);
+  const suffix = error && detail && error !== detail ? `${error}: ${detail}` : (detail || error);
+  const prefix = status ? `Push failed (${status})` : 'Push failed';
+  return suffix ? `${prefix}: ${suffix}` : `${prefix}.`;
+}
+
 async function pushScheduleFeed(feed, url, token, fetchImpl) {
   const endpoint = scheduleEndpoint(url);
   const secret = typeof token === 'string' ? token.trim() : '';
   if (!secret) throw new Error('Add a push token.');
   const doFetch = fetchImpl || defaultNetFetch;
+  const body = typeof feed === 'string' ? feed : JSON.stringify(feed);
   const controller = new AbortController();
   let timer;
   try {
@@ -316,7 +362,7 @@ async function pushScheduleFeed(feed, url, token, fetchImpl) {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify(feed),
+        body,
         signal: controller.signal,
       }),
       new Promise((_, reject) => {
@@ -329,8 +375,7 @@ async function pushScheduleFeed(feed, url, token, fetchImpl) {
       }),
     ]);
     if (!response || !response.ok) {
-      const status = response && response.status ? response.status : 0;
-      throw new Error(status ? `Schedule push failed (${status}).` : 'Schedule push failed.');
+      throw new Error(await workerPushError(response));
     }
     if (typeof response.text === 'function') {
       try {

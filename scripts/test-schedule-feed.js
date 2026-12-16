@@ -167,10 +167,17 @@ async function runTests() {
   }, now);
 
   assert.strictEqual(feed.schemaVersion, 1);
+  assert.strictEqual(typeof feed.schemaVersion, 'number');
   assert.strictEqual(feed.generatedAt, localIso(now));
   assert.ok(feed.timeZone);
-  assert.strictEqual(feed.rangeStart, localIso(new Date(2026, 11, 9, 0, 0, 0)));
-  assert.strictEqual(feed.rangeEnd, localIso(new Date(2027, 0, 14, 0, 0, 0)));
+  assert.strictEqual(feed.rangeStart, '2026-12-09');
+  assert.strictEqual(feed.rangeEnd, '2027-01-13');
+  assert.ok(feed.blocks.every((block) => (
+    typeof block.title === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(block.date)
+    && typeof block.start === 'string'
+    && typeof block.end === 'string'
+  )));
   assert.strictEqual(JSON.stringify(feed).includes('should-not-leak'), false);
   assert.strictEqual(JSON.stringify(feed).includes('Archived task'), false);
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Free'), false);
@@ -263,6 +270,24 @@ async function runTests() {
   const sorted = [...starts].sort((a, b) => a - b);
   assert.deepStrictEqual(starts, sorted);
 
+  const titled = buildScheduleFeed({
+    plannedSessions: [{
+      id: 's',
+      name: 'S',
+      tasks: [
+        { name: 'By name', windowStartMinutes: 600, limitMs: 60000, scheduledDate: '2026-12-16' },
+        { title: 'By title', windowStartMinutes: 610, limitMs: 60000, scheduledDate: '2026-12-16' },
+        { windowStartMinutes: 620, limitMs: 60000, scheduledDate: '2026-12-16' },
+        { text: 'Broken', windowStartMinutes: null, limitMs: 60000, scheduledDate: '2026-12-16' },
+        { text: 'No end', windowStartMinutes: 630, limitMs: 0, scheduledDate: '2026-12-16' },
+      ],
+    }],
+    sideEvents: [
+      { text: null, name: 'Washer / Dry Delivery', scheduledDate: 'nope', windowStartMinutes: 600, limitMs: 60000 },
+    ],
+  }, now);
+  assert.deepStrictEqual(titled.blocks.map((block) => block.title), ['By name', 'By title', 'Untitled']);
+
   const ready = {
     labsFeatures: { scheduleApi: true },
     scheduleApiUnlocked: true,
@@ -284,7 +309,13 @@ async function runTests() {
   assert.strictEqual(fetched.init.method, 'PUT');
   assert.strictEqual(fetched.init.headers.Authorization, 'Bearer secret-token');
   assert.strictEqual(fetched.init.headers['Content-Type'], 'application/json');
-  assert.strictEqual(JSON.parse(fetched.init.body).schemaVersion, 1);
+  assert.strictEqual(typeof fetched.init.body, 'string');
+  const sent = JSON.parse(fetched.init.body);
+  assert.strictEqual(typeof sent, 'object');
+  assert.strictEqual(typeof sent.schemaVersion, 'number');
+  assert.strictEqual(sent.schemaVersion, 1);
+  assert.strictEqual(sent.rangeStart, '2026-12-09');
+  assert.strictEqual(sent.rangeEnd, '2027-01-13');
 
   let called = false;
   await assert.rejects(
@@ -303,6 +334,21 @@ async function runTests() {
       text: async () => 'nope',
     })),
     /401/,
+  );
+
+  await assert.rejects(
+    () => pushScheduleFeed(feed, 'https://worker.example', 'secret-token', async () => ({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({
+        error: 'Invalid schedule',
+        detail: 'blocks[3].title must be a string',
+      }),
+    })),
+    (err) => {
+      assert.strictEqual(err.message, 'Push failed (400): Invalid schedule: blocks[3].title must be a string');
+      return true;
+    },
   );
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supaslash-schedule-'));

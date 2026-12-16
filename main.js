@@ -31,6 +31,9 @@ loadLocalEnvFile();
 
 if (process.platform === 'darwin' && !app.isPackaged) {
   app.setName('SupaSlash');
+  // Unsigned dev Electron looks up a suffixed Keychain item and macOS returns
+  // userCanceledErr (-128), which disables safeStorage for the whole process.
+  app.commandLine.appendSwitch('use-mock-keychain');
 }
 
 const { createDataStore } = require('./data-store');
@@ -1972,7 +1975,7 @@ function formatSchedulePushError(err) {
   if (!message || message === 'Failed to fetch' || message === 'fetch failed') {
     return "Couldn't reach the Worker.";
   }
-  return message.slice(0, 180);
+  return message.slice(0, 500);
 }
 
 function clearScheduleDebounce() {
@@ -2177,7 +2180,13 @@ ipcMain.handle('schedule-api:set-token', (_event, token) => {
     return { ok: true, hasToken: true };
   } catch (err) {
     console.error('Failed to store schedule token:', err);
-    return { ok: false, error: 'Could not save the push token.' };
+    const unavailable = /not available/i.test(err && err.message ? err.message : '');
+    return {
+      ok: false,
+      error: unavailable
+        ? 'macOS Keychain blocked the push token. Quit and reopen SupaSlash, then try again.'
+        : 'Could not save the push token.',
+    };
   }
 });
 
