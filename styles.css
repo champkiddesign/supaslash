@@ -48,6 +48,30 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 1px;
+  height: 1px;
+  background: transparent;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 html, body {
@@ -2040,15 +2064,6 @@ body.app-license-locked #focus-view {
   position: relative;
 }
 
-.planned-sessions-list::-webkit-scrollbar {
-  width: 4px;
-}
-
-.planned-sessions-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
-}
-
 .planned-sessions-filter-wrap {
   position: relative;
   flex-shrink: 0;
@@ -3329,15 +3344,6 @@ body > .planned-sessions-filter-menu {
   padding: 0;
   max-width: 100%;
   position: relative;
-}
-
-.task-list::-webkit-scrollbar {
-  width: 4px;
-}
-
-.task-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
 }
 
 .task-item {
@@ -4908,6 +4914,8 @@ body.scheduler-open:not(.design-sprint-scheduler-open) .gantt-unscheduled-list {
 .gantt-window.hidden,
 .gantt-window-clear.hidden,
 .gantt-window-gear.hidden,
+.gantt-calendars-body.hidden,
+.gantt-calendars-empty.hidden,
 .gantt-modal-range.hidden {
   display: none;
 }
@@ -5286,14 +5294,15 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
 
 .gantt-week-label {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  align-self: center;
+  align-self: stretch;
   gap: calc(6px * var(--edit-scale));
   min-height: calc(32px * var(--edit-scale));
 }
 
 .gantt-week-day {
+  flex-shrink: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -5320,6 +5329,7 @@ button.gantt-week-day:hover,
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: calc(22px * var(--edit-scale));
   height: calc(22px * var(--edit-scale));
   margin: 0;
@@ -5448,7 +5458,8 @@ button.gantt-week-day:hover,
   padding: 0 calc(8px * var(--edit-scale));
   border-radius: 999px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--side-fill, #B8BEC8) 45%, #0e0e0e);
+  --gantt-bar: color-mix(in srgb, var(--side-fill, #B8BEC8) 45%, #0e0e0e);
+  background: var(--gantt-bar);
   color: color-mix(in srgb, var(--side-fill, #B8BEC8) 78%, #fff);
   font-family: var(--mono);
   font-size: 10px;
@@ -5463,10 +5474,204 @@ button.gantt-week-day:hover,
   cursor: grabbing;
 }
 
+.gantt-side-event--readonly,
+.gantt-side-event--readonly:active {
+  cursor: default;
+}
+
+.gantt-all-day {
+  display: flex;
+  flex-direction: row;
+  align-self: stretch;
+  align-items: stretch;
+  box-sizing: border-box;
+  gap: calc(3px * var(--edit-scale));
+  margin: 0 calc(var(--gantt-week-gap, 10px) * -1) 0 auto;
+  padding: 0;
+  pointer-events: none;
+}
+
+.gantt-all-day-event {
+  position: relative;
+  flex: 0 0 calc(18px * var(--edit-scale));
+  width: calc(18px * var(--edit-scale));
+  height: auto;
+  border-radius: calc(3px * var(--edit-scale));
+  overflow: hidden;
+  background: color-mix(in srgb, var(--side-fill, #B8BEC8) 45%, #0e0e0e);
+  color: color-mix(in srgb, var(--side-fill, #B8BEC8) 78%, #fff);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  line-height: calc(18px * var(--edit-scale));
+  white-space: nowrap;
+  cursor: default;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+.gantt-all-day-event .gantt-side-event-name {
+  position: absolute;
+  inset: calc(8px * var(--edit-scale)) 0;
+  display: block;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  text-align: center;
+  transform: rotate(180deg);
+}
+
+.gantt-side-menu-source {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--edit-muted);
+  white-space: nowrap;
+}
+
+.gantt-calendars-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12px * var(--edit-scale));
+  margin-bottom: calc(20px * var(--edit-scale));
+  padding-top: calc(16px * var(--edit-scale));
+  border-top: 1px solid var(--border);
+}
+
+.gantt-calendars-heading {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--edit-muted);
+}
+
+.gantt-calendars-actions {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--edit-scale));
+}
+
+.gantt-calendars-actions .clear-session-modal-btn {
+  padding: calc(8px * var(--edit-scale)) calc(12px * var(--edit-scale));
+}
+
+.gantt-calendars-empty {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.gantt-calendars-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10px * var(--edit-scale));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gantt-calendars-list:empty {
+  display: none;
+}
+
+.gantt-calendars-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: calc(4px * var(--edit-scale)) calc(8px * var(--edit-scale));
+  align-items: center;
+}
+
+.gantt-calendars-swatch {
+  width: calc(10px * var(--edit-scale));
+  height: calc(10px * var(--edit-scale));
+  border-radius: 50%;
+  background: var(--side-fill, #B8BEC8);
+}
+
+.gantt-calendars-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.gantt-calendars-meta {
+  grid-column: 2;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.gantt-calendars-meta--error {
+  color: var(--accent);
+}
+
+.gantt-calendars-remove {
+  grid-row: 1 / span 2;
+  grid-column: 3;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--edit-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.gantt-calendars-remove:hover {
+  color: var(--accent);
+}
+
+.gantt-calendars-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--edit-scale));
+}
+
+.gantt-calendars-input {
+  width: 100%;
+  padding: calc(6px * var(--edit-scale)) calc(8px * var(--edit-scale));
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--edit-task-text);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: calc(var(--radius) - 4px);
+  outline: none;
+}
+
+.gantt-calendars-input:focus {
+  border-color: var(--accent);
+}
+
 .gantt-side-event-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.gantt-chart--week .gantt-side-event .gantt-side-event-name {
+  transform: translateX(var(--gantt-label-stick, 0px));
 }
 
 .gantt-chart--week .gantt-side-event .gantt-create-input,
@@ -5615,6 +5820,11 @@ button.gantt-week-day:hover,
   z-index: 380;
 }
 
+#gantt-window-modal .clear-session-modal-card {
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+
 .gantt-chart {
   margin-bottom: calc(8px * var(--edit-scale));
 }
@@ -5718,6 +5928,7 @@ button.gantt-week-day:hover,
   display: flex;
   align-items: center;
   justify-content: center;
+  --gantt-bar: var(--gantt-fill, var(--accent));
   background: var(--accent);
   color: #1c140e;
   overflow: hidden;
@@ -5842,8 +6053,28 @@ button.gantt-week-day:hover,
 }
 
 .gantt-segment--completed {
-  background: color-mix(in srgb, var(--gantt-fill) 42%, #0e0e0e);
+  --gantt-bar: color-mix(in srgb, var(--gantt-fill) 42%, #0e0e0e);
+  background: var(--gantt-bar);
   color: color-mix(in srgb, var(--gantt-fill) 84%, #fff);
+}
+
+.gantt-segment::after,
+.gantt-side-event::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(calc(96px * var(--edit-scale)), 70%);
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--gantt-bar));
+}
+
+.gantt-segment--naming::after,
+.gantt-side-event--naming::after,
+.gantt-side-event--draft::after {
+  content: none;
 }
 
 .gantt-segment--completed .gantt-create-input {

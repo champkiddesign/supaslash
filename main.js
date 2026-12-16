@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, screen, nativeImage, dialog, shell, Menu, globalShortcut, safeStorage, net } = require('electron');
+const { randomUUID } = require('crypto');
 const path = require('path');
 const fs = require('fs');
 
@@ -46,6 +47,17 @@ const {
   hasScheduleToken,
   clearScheduleToken,
 } = require('./schedule-feed');
+const {
+  calendarSyncWindow,
+  eventsFromIcs,
+  fetchCalendarFeed,
+  formatCalendarError,
+  nextCalendarColor,
+  normalizeCalendarUrl,
+  publicCalendarSubscription,
+  readCalendarSubscriptions,
+  writeCalendarSubscriptions,
+} = require('./calendar-feed');
 const { createAttachmentStore } = require('./attachment-store');
 const { createLicenseStore } = require('./license-store');
 const { createLicenseService } = require('./license-service');
@@ -1600,6 +1612,7 @@ app.whenReady().then(() => {
     console.error('Failed to validate license on startup:', err);
   });
   scheduleMidnightPush();
+  startCalendarSync();
 
   app.on('activate', () => {
     if (isQuittingForUpdate()) return;
@@ -2218,6 +2231,173 @@ ipcMain.handle('schedule-api:sync-now', async () => {
 });
 
 ipcMain.handle('schedule-api:get-status', () => getScheduleStatus());
+
+const CALENDAR_SYNC_INTERVAL_MS = 15 * 60 * 1000;
+
+let calendarSubscriptions = [];
+let calendarRangeStart = null;
+let calendarRangeEnd = null;
+let calendarWork = Promise.resolve();
+
+function loadCalendarSubscriptions() {
+  try {
+    calendarSubscriptions = readCalendarSubscriptions(scheduleUserDataPath(), safeStorage);
+  } catch (err) {
+    console.error('Failed to read calendar subscriptions:', err);
+    calendarSubscriptions = [];
+  }
+}
+
+function saveCalendarSubscriptions() {
+  writeCalendarSubscriptions(scheduleUserDataPath(), calendarSubscriptions, safeStorage);
+}
+
+function calendarPayload(updates = {}) {
+  return {
+    subscriptions: calendarSubscriptions.map(publicCalendarSubscription).filter(Boolean),
+    activeIds: calendarSubscriptions.map((item) => item.id),
+    updates,
+    rangeStart: calendarRangeStart,
+    rangeEnd: calendarRangeEnd,
+  };
+}
+
+function broadcastCalendarSync(payload) {
+  if (!isLiveWindow(mainWindow)) return;
+  try {
+    mainWindow.webContents.send('calendar:updated', payload);
+  } catch (err) {
+    console.error('Failed to send calendar sync:', err);
+  }
+}
+
+function calendarFetch(input, init) {
+  return net.fetch(input, init);
+}
+
+async function syncCalendars({ visibleStart, visibleEnd } = {}) {
+  const window = calendarSyncWindow(new Date(), {
+    visibleStart,
+    visibleEnd,
+    rangeStart: calendarRangeStart,
+    rangeEnd: calendarRangeEnd,
+  });
+  calendarRangeStart = window.start;
+  calendarRangeEnd = window.end;
+  const updates = {};
+  for (const subscription of calendarSubscriptions) {
+    try {
+      const text = await fetchCalendarFeed(subscription.url, calendarFetch);
+      const parsed = eventsFromIcs(text, {
+        subscriptionId: subscription.id,
+        color: subscription.color,
+        rangeStart: window.start,
+        rangeEnd: window.end,
+      });
+      if (!subscription.name && parsed.name) subscription.name = parsed.name;
+      subscription.lastSyncedAt = Date.now();
+      subscription.lastError = null;
+      updates[subscription.id] = parsed.events;
+    } catch (err) {
+      subscription.lastError = formatCalendarError(err);
+      console.error('Calendar sync failed:', subscription.lastError);
+    }
+  }
+  try {
+    if (calendarSubscriptions.length) saveCalendarSubscriptions();
+  } catch (err) {
+    console.error('Failed to store calendar subscriptions:', err);
+  }
+  const payload = calendarPayload(updates);
+  broadcastCalendarSync(payload);
+  return payload;
+}
+
+function enqueueCalendarWork(fn) {
+  const run = calendarWork.then(fn, fn);
+  calendarWork = run.then(() => {}, () => {});
+  return run;
+}
+
+function startCalendarSync() {
+  loadCalendarSubscriptions();
+  setInterval(() => {
+    enqueueCalendarWork(() => syncCalendars()).catch((err) => {
+      console.error('Calendar sync failed:', err);
+    });
+  }, CALENDAR_SYNC_INTERVAL_MS);
+}
+
+function calendarVisibleRange(input) {
+  return {
+    visibleStart: typeof input?.visibleStart === 'string' ? input.visibleStart : undefined,
+    visibleEnd: typeof input?.visibleEnd === 'string' ? input.visibleEnd : undefined,
+  };
+}
+
+ipcMain.handle('calendar:list', () => calendarPayload());
+
+ipcMain.handle('calendar:add', (_event, input = {}) => enqueueCalendarWork(async () => {
+  try {
+    const url = normalizeCalendarUrl(input?.url);
+    if (calendarSubscriptions.some((item) => item.url === url)) {
+      return { ok: false, error: 'That calendar is already added.', ...calendarPayload() };
+    }
+    const name = typeof input?.name === 'string' ? input.name.trim().slice(0, 80) : '';
+    const subscription = {
+      id: randomUUID(),
+      url,
+      name,
+      color: nextCalendarColor(calendarSubscriptions),
+      lastSyncedAt: null,
+      lastError: null,
+    };
+    calendarSubscriptions.push(subscription);
+    try {
+      saveCalendarSubscriptions();
+    } catch (err) {
+      calendarSubscriptions.pop();
+      console.error('Failed to store calendar subscription:', err);
+      return { ok: false, error: 'Could not save the calendar.', ...calendarPayload() };
+    }
+    const payload = await syncCalendars(calendarVisibleRange(input));
+    return {
+      ok: !subscription.lastError,
+      error: subscription.lastError,
+      ...payload,
+    };
+  } catch (err) {
+    console.error('Failed to add calendar:', err);
+    return { ok: false, error: formatCalendarError(err), ...calendarPayload() };
+  }
+}));
+
+ipcMain.handle('calendar:remove', (_event, id) => enqueueCalendarWork(() => {
+  const subscriptionId = typeof id === 'string' ? id : '';
+  const previous = calendarSubscriptions;
+  calendarSubscriptions = calendarSubscriptions.filter((item) => item.id !== subscriptionId);
+  try {
+    saveCalendarSubscriptions();
+  } catch (err) {
+    calendarSubscriptions = previous;
+    console.error('Failed to store calendar subscriptions:', err);
+    return { ok: false, error: 'Could not remove the calendar.', ...calendarPayload() };
+  }
+  const payload = calendarPayload();
+  broadcastCalendarSync(payload);
+  return { ok: true, ...payload };
+}));
+
+ipcMain.handle('calendar:sync', (_event, input = {}) => enqueueCalendarWork(async () => {
+  try {
+    const payload = await syncCalendars(calendarVisibleRange(input));
+    const error = calendarSubscriptions.map((item) => item.lastError).find(Boolean) || null;
+    return { ok: !error, error, ...payload };
+  } catch (err) {
+    console.error('Calendar sync failed:', err);
+    return { ok: false, error: formatCalendarError(err), ...calendarPayload() };
+  }
+}));
 
 ipcMain.handle('load-data', () => {
   const data = dataStore.loadData();

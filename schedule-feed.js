@@ -279,7 +279,7 @@ function sideEventBlock(event, index, rangeStartKey, rangeEndKey) {
     date,
     start: formatLocalIso(bounds.start),
     end: formatLocalIso(bounds.end),
-    allDay: false,
+    allDay: !!event.allDay,
     sideEvent: true,
     lane: event.lane === 'below' ? 'below' : 'above',
     completed: false,

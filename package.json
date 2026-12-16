@@ -1,7 +1,7 @@
 {
   "name": "supaslash",
   "productName": "SupaSlash",
-  "version": "1.0.26",
+  "version": "1.0.27",
   "description": "A simple floating to-do timer for macOS",
   "main": "main.js",
   "scripts": {
@@ -38,6 +38,7 @@
     "electron": "^28.3.3"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "node-ical": "^0.25.6"
   }
 }

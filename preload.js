@@ -60,6 +60,13 @@ contextBridge.exposeInMainWorld('slashIt', {
     getStatus: () => ipcRenderer.invoke('schedule-api:get-status'),
     onStatusChanged: (callback) => ipcRenderer.on('schedule-api:status-changed', (_event, status) => callback(status)),
   },
+  calendar: {
+    list: () => ipcRenderer.invoke('calendar:list'),
+    add: (payload) => ipcRenderer.invoke('calendar:add', payload),
+    remove: (id) => ipcRenderer.invoke('calendar:remove', id),
+    sync: (payload) => ipcRenderer.invoke('calendar:sync', payload),
+    onUpdated: (callback) => ipcRenderer.on('calendar:updated', (_event, payload) => callback(payload)),
+  },
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   isPackaged: () => ipcRenderer.invoke('is-packaged'),

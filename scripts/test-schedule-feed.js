@@ -163,6 +163,15 @@ async function runTests() {
         lane: 'above',
         ganttColor: '#112233',
       },
+      {
+        id: 'holiday',
+        text: 'Holiday',
+        scheduledDate: '2026-12-16',
+        windowStartMinutes: 0,
+        limitMs: 24 * 60 * 60 * 1000,
+        allDay: true,
+        ganttColor: 'sky',
+      },
     ],
   }, now);
 
@@ -184,7 +193,10 @@ async function runTests() {
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Too early'), false);
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Too late'), false);
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Bad side'), false);
-  assert.ok(feed.blocks.every((block) => block.allDay === false));
+  assert.ok(feed.blocks.filter((block) => block.title !== 'Holiday').every((block) => block.allDay === false));
+  const holiday = feed.blocks.find((block) => block.title === 'Holiday');
+  assert.strictEqual(holiday.kind, 'sideEvent');
+  assert.strictEqual(holiday.allDay, true);
 
   const morning = feed.blocks.find((block) => block.title === 'Morning');
   const morningStart = new Date(2026, 11, 16, 10, 5, 0);

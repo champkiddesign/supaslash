@@ -586,6 +586,24 @@
         </label>
         <p id="gantt-window-fit" class="session-window-fit hidden"></p>
       </div>
+      <div id="gantt-calendars" class="gantt-calendars-body">
+        <h4 class="gantt-calendars-heading">Calendars</h4>
+        <p id="gantt-calendars-empty" class="gantt-calendars-empty">Add a private iCal link from Google Calendar or Apple Calendar.</p>
+        <ul id="gantt-calendars-list" class="gantt-calendars-list"></ul>
+        <label class="gantt-calendars-field">
+          <span class="billable-field-label">Link</span>
+          <input id="gantt-calendars-url" class="gantt-calendars-input" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https:// or webcal://" aria-label="Calendar link" />
+        </label>
+        <label class="gantt-calendars-field">
+          <span class="billable-field-label">Name</span>
+          <input id="gantt-calendars-name" class="gantt-calendars-input" type="text" maxlength="80" autocomplete="off" placeholder="Optional" aria-label="Calendar name" />
+        </label>
+        <p id="gantt-calendars-status" class="schedule-api-status" role="status"></p>
+        <div class="gantt-calendars-actions">
+          <button type="button" id="gantt-calendars-add" class="clear-session-modal-btn">Add calendar</button>
+          <button type="button" id="gantt-calendars-sync" class="clear-session-modal-btn">Sync now</button>
+        </div>
+      </div>
       <div class="clear-session-modal-actions">
         <button type="button" id="gantt-window-close" class="clear-session-modal-btn">Close</button>
         <button type="button" id="gantt-window-clear" class="clear-session-modal-btn clear-session-modal-btn--cancel gantt-window-clear">Clear</button>

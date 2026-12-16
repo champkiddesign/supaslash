@@ -366,6 +366,14 @@ const ganttWindowFit = document.getElementById('gantt-window-fit');
 const ganttWindowGearBtn = document.getElementById('gantt-window-gear');
 const ganttSettingsBtn = document.getElementById('gantt-settings-btn');
 const ganttWindowModal = document.getElementById('gantt-window-modal');
+const ganttCalendarsSection = document.getElementById('gantt-calendars');
+const ganttCalendarsList = document.getElementById('gantt-calendars-list');
+const ganttCalendarsEmpty = document.getElementById('gantt-calendars-empty');
+const ganttCalendarsUrlInput = document.getElementById('gantt-calendars-url');
+const ganttCalendarsNameInput = document.getElementById('gantt-calendars-name');
+const ganttCalendarsStatus = document.getElementById('gantt-calendars-status');
+const ganttCalendarsAddBtn = document.getElementById('gantt-calendars-add');
+const ganttCalendarsSyncBtn = document.getElementById('gantt-calendars-sync');
 const ganttChart = document.getElementById('gantt-chart');
 const ganttStage = document.getElementById('gantt-stage');
 const ganttUnscheduled = document.getElementById('gantt-unscheduled');
@@ -7512,25 +7520,38 @@ function stickWeekSegmentLabels() {
   const scroller = ganttWeekScroller();
   if (!isGanttWeekView() || !scroller) return;
   const scrollRect = scroller.getBoundingClientRect();
+  const updates = [];
   ganttChart?.querySelectorAll('.gantt-week-row').forEach((row) => {
     const track = row.querySelector('.gantt-week-track');
     if (!track) return;
     const trackRect = track.getBoundingClientRect();
     const labelRight = row.querySelector('.gantt-week-label')?.getBoundingClientRect().right ?? scrollRect.left;
     const gridLeft = Math.max(scrollRect.left, labelRight, trackRect.left);
-    row.querySelectorAll('.gantt-segment').forEach((segment) => {
-      const name = segment.querySelector('.gantt-segment-label');
+    const collect = (bar, name) => {
       if (!name) return;
-      const rect = segment.getBoundingClientRect();
+      const rect = bar.getBoundingClientRect();
       const stick = rect.left < gridLeft - 0.5 && rect.right > gridLeft + 8
-        ? gridLeft - rect.left
+        ? Math.round(gridLeft - rect.left)
         : 0;
-      name.style.setProperty('--gantt-label-stick', `${stick}px`);
+      updates.push([name, stick]);
+    };
+    row.querySelectorAll('.gantt-segment').forEach((segment) => {
+      collect(segment, segment.querySelector('.gantt-segment-label'));
     });
+    row.querySelectorAll('.gantt-side-event').forEach((bar) => {
+      collect(bar, bar.querySelector('.gantt-side-event-name'));
+    });
+  });
+  updates.forEach(([name, stick]) => {
+    const next = `${stick}px`;
+    if (name.style.getPropertyValue('--gantt-label-stick') === next) return;
+    name.style.setProperty('--gantt-label-stick', next);
   });
 }
 
-function updateGanttWeekFades() {
+let ganttWeekFadeFrame = 0;
+
+function updateGanttWeekFadesNow() {
   const scroller = ganttChart?.querySelector('.gantt-week-scroll');
   const right = ganttChart?.querySelector('.gantt-week-fade--right');
   syncWeekLabelGrain();
@@ -7538,6 +7559,14 @@ function updateGanttWeekFades() {
   if (!scroller || !right) return;
   const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
   right.classList.toggle('is-visible', maxScroll - scroller.scrollLeft > 2);
+}
+
+function updateGanttWeekFades() {
+  if (ganttWeekFadeFrame) return;
+  ganttWeekFadeFrame = requestAnimationFrame(() => {
+    ganttWeekFadeFrame = 0;
+    updateGanttWeekFadesNow();
+  });
 }
 
 function ganttWeekScrollTime() {
@@ -7917,7 +7946,7 @@ function normalizeSideEvent(raw) {
   const windowStartMinutes = normalizeWindowMinutes(raw.windowStartMinutes);
   const limitMs = Number(raw.limitMs);
   if (windowStartMinutes == null || !(limitMs > 0)) return null;
-  return {
+  const event = {
     id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
     text,
     scheduledDate: raw.scheduledDate,
@@ -7926,6 +7955,17 @@ function normalizeSideEvent(raw) {
     lane: raw.lane === 'below' ? 'below' : 'above',
     ganttColor: normalizeGanttColor(raw.ganttColor) || 'gray',
   };
+  const subscriptionId = typeof raw.subscriptionId === 'string' ? raw.subscriptionId.trim() : '';
+  const externalId = typeof raw.externalId === 'string' ? raw.externalId.trim() : '';
+  if (subscriptionId && externalId) {
+    event.subscriptionId = subscriptionId;
+    event.externalId = externalId;
+    event.allDay = !!raw.allDay;
+    event.lane = 'above';
+    event.ganttColor = normalizeGanttColor(raw.ganttColor) || 'sky';
+    if (raw.ganttColorCustom && normalizeGanttColor(raw.ganttColor)) event.ganttColorCustom = true;
+  }
+  return event;
 }
 
 function normalizeSideEvents(list) {
@@ -7938,7 +7978,13 @@ function sideEventById(id) {
 }
 
 function sideEventsForLane(date, lane) {
-  return (state.sideEvents || []).filter((event) => event.scheduledDate === date && event.lane === lane);
+  return (state.sideEvents || []).filter((event) => (
+    event.scheduledDate === date && event.lane === lane && !event.allDay
+  ));
+}
+
+function allDayEventsForDate(date) {
+  return (state.sideEvents || []).filter((event) => event.allDay && event.scheduledDate === date);
 }
 
 function sideEventPlacement(event, timeline) {
@@ -7998,6 +8044,17 @@ function showSideEventMenu(id, x, y) {
   hideGanttColorMenu();
   sideCreateContext = null;
   sideEventMenuId = id;
+  if (event.subscriptionId) {
+    const source = calendarSubscriptionById(event.subscriptionId);
+    const name = source?.name || 'Calendar';
+    const current = normalizeGanttColor(event.ganttColor) || 'sky';
+    ganttSideMenu.innerHTML = `
+      <p class="gantt-side-menu-source">${escapeHtml(name)}</p>
+      ${ganttColorOptionsMarkup(current)}
+    `;
+    positionGanttPopup(ganttSideMenu, x, y);
+    return;
+  }
   const current = normalizeGanttColor(event.ganttColor) || 'gray';
   const moveLabel = event.lane === 'above' ? 'Move below tasks' : 'Move above tasks';
   ganttSideMenu.innerHTML = `
@@ -8061,7 +8118,7 @@ function cancelSideEventDraft() {
 
 function beginSideEventRename(id) {
   const event = sideEventById(id);
-  if (!event) return;
+  if (!event || event.subscriptionId) return;
   cancelGanttSegmentDetail();
   endGanttDrag();
   hideGanttColorMenu();
@@ -8099,6 +8156,7 @@ function setSideEventColor(colorId) {
   if (!event || !color) return;
   if (event.ganttColor === color && !remembered) return;
   event.ganttColor = color;
+  if (event.subscriptionId) event.ganttColorCustom = true;
   finishGanttEdit(true);
 }
 
@@ -8183,6 +8241,24 @@ function sideEventJointsMarkup(event, placed, span, timeline) {
   return button('start', placed.offset) + button('end', placed.offset + placed.dur);
 }
 
+function allDayStripMarkup(date) {
+  const events = allDayEventsForDate(date);
+  if (!events.length) return '';
+  const chips = events.map((event) => {
+    const color = ganttColorValue(event.ganttColor || 'gray');
+    const source = calendarSubscriptionById(event.subscriptionId)?.name || 'Calendar';
+    return `
+      <div
+        class="gantt-all-day-event"
+        data-side-id="${escapeHtml(event.id)}"
+        style="--side-fill:${color};"
+        title="${escapeHtml(`${event.text}. ${source}`)}"
+      ><span class="gantt-side-event-name">${escapeHtml(event.text || 'Side event')}</span></div>
+    `;
+  }).join('');
+  return `<div class="gantt-all-day">${chips}</div>`;
+}
+
 function sideLaneMarkup(date, lane, timeline) {
   const events = sideEventsForLane(date, lane);
   const draftHere = sideEventDraft && sideEventDraft.date === date && sideEventDraft.lane === lane;
@@ -8192,19 +8268,31 @@ function sideLaneMarkup(date, lane, timeline) {
     const placed = sideEventPlacement(event, timeline);
     if (!placed) return '';
     const naming = sideEventRenameId === event.id;
+    const readonly = !!event.subscriptionId;
     const color = ganttColorValue(event.ganttColor || 'gray');
     const range = ganttRangeLabel(timeline, placed.offset, placed.dur);
+    const source = readonly ? (calendarSubscriptionById(event.subscriptionId)?.name || 'Calendar') : '';
     const label = naming
       ? `<input class="gantt-create-input gantt-side-input" type="text" maxlength="120" aria-label="Side event name" value="${escapeHtml(event.text || '')}" />`
       : `<span class="gantt-side-event-name">${escapeHtml(event.text || 'Side event')}</span>`;
-    const joints = naming ? '' : sideEventJointsMarkup(event, placed, span, timeline);
+    const joints = naming || readonly ? '' : sideEventJointsMarkup(event, placed, span, timeline);
+    const classes = [
+      'gantt-side-event',
+      naming ? 'gantt-side-event--naming' : '',
+      readonly ? 'gantt-side-event--readonly' : '',
+    ].filter(Boolean).join(' ');
+    const title = naming
+      ? 'Side event name'
+      : readonly
+        ? `${event.text} · ${range}. ${source}`
+        : `${event.text} · ${range}. Right-click to recolor, move, or delete.`;
     return `
       <div class="gantt-side-item">
         <div
-          class="gantt-side-event${naming ? ' gantt-side-event--naming' : ''}"
+          class="${classes}"
           data-side-id="${escapeHtml(event.id)}"
           style="left:${(placed.offset / span) * 100}%;width:${(placed.dur / span) * 100}%;--side-fill:${color};"
-          title="${escapeHtml(naming ? 'Side event name' : `${event.text} · ${range}. Right-click to recolor, move, or delete.`)}"
+          title="${escapeHtml(title)}"
         >${label}</div>
         ${joints}
       </div>
@@ -8357,7 +8445,7 @@ function placeGanttCreateHint(hint, event, show) {
 }
 
 function updateSideEventHint(e) {
-  const blocked = e.target.closest('button, input, textarea, .gantt-joint, .gantt-segment, .gantt-side-event, .gantt-side-joint, .gantt-week-label, .gantt-week-head');
+  const blocked = e.target.closest('button, input, textarea, .gantt-joint, .gantt-segment, .gantt-side-event, .gantt-side-joint, .gantt-all-day-event, .gantt-week-label, .gantt-week-head');
   const hit = blocked ? null : weekTrackHintHit(e.clientX, e.clientY);
   placeGanttCreateHint(document.getElementById('gantt-side-hint'), e, !!hit && !hit.inTaskBand);
   placeGanttCreateHint(document.getElementById('gantt-task-hint'), e, !!hit && hit.inTaskBand);
@@ -8407,7 +8495,7 @@ function onSideEventPointerDown(e, target) {
   const id = target?.dataset?.sideId;
   const event = sideEventById(id);
   const row = target?.closest('.gantt-week-row');
-  if (!event || !row?.dataset.date) return;
+  if (!event || event.subscriptionId || !row?.dataset.date) return;
   const measure = row.querySelector('.gantt-lane-fill') || row.querySelector('.gantt-week-track');
   if (!measure) return;
   const timeline = timelineForDate(row.dataset.date);
@@ -8461,6 +8549,12 @@ function commitSideEventDrag(drag) {
 }
 
 function renderWeekGanttChart() {
+  const maxAllDay = weekDates().reduce((max, date) => Math.max(max, allDayEventsForDate(date).length), 0);
+  if (maxAllDay) {
+    ganttChart.style.setProperty('--gantt-week-label', `calc((108px + ${maxAllDay} * 21px) * var(--edit-scale))`);
+  } else {
+    ganttChart.style.removeProperty('--gantt-week-label');
+  }
   const preserveTime = ganttWeekScrollTime();
   const windowKey = `${state.weekWindowStartMinutes ?? ''}:${state.weekWindowEndMinutes ?? ''}`;
   if (ganttWeekFittedKey !== windowKey) ganttWeekScrollIntent = false;
@@ -8485,6 +8579,7 @@ function renderWeekGanttChart() {
         <div class="gantt-week-label">
           ${dayControl}
           ${sprintBtn}
+          ${allDayStripMarkup(date)}
         </div>
         <div class="gantt-week-track">
           <div class="gantt-week-stack">
@@ -8723,6 +8818,7 @@ function updateGanttWindowFit() {
 function syncGanttToolbar() {
   const available = weekSchedulerAvailable();
   ganttToolbar?.classList.toggle('hidden', !available);
+  ganttCalendarsSection?.classList.toggle('hidden', !available);
   const week = isGanttWeekView();
   ganttViewDayBtn?.classList.toggle('gantt-view-btn--active', !week);
   ganttViewWeekBtn?.classList.toggle('gantt-view-btn--active', week);
@@ -8756,6 +8852,7 @@ function syncGanttWindowGear() {
 
 function openGanttWindowModal() {
   if (!ganttWindowModal || !ganttWindow || ganttWindow.classList.contains('hidden')) return;
+  renderCalendarsModal();
   ganttWindowModal.classList.remove('hidden');
   ganttWindowGearBtn?.setAttribute('aria-expanded', 'true');
   requestAnimationFrame(() => ganttWindowStartInput?.focus());
@@ -9029,6 +9126,7 @@ function openGanttChart(kind, sessionId, options = {}) {
     persist();
     renderEditView();
   }
+  if (kind !== 'quickStart' && schedulerCalendarNeedsSync()) requestCalendarSync();
 }
 
 function closeGanttChart(options = {}) {
@@ -9189,6 +9287,7 @@ function scheduleTasksAtNow(items) {
   assignGanttColors(placed.filter((task) => taskOffsetOnTimeline(task, timeline) != null));
   if (!weekDates().includes(date)) ganttWeekStartKey = weekStartDateKey(date);
   finishGanttEdit(true);
+  if (calendarWeekNeedsSync()) requestCalendarSync();
 }
 
 function addGanttTask(index) {
@@ -10333,6 +10432,7 @@ function beginGanttRename(segment) {
 function onGanttSegmentDblClick(e) {
   const side = e.target.closest('.gantt-side-event');
   if (side && !side.classList.contains('gantt-side-event--naming') && !side.classList.contains('gantt-side-event--draft')) {
+    if (sideEventById(side.dataset.sideId)?.subscriptionId) return;
     e.preventDefault();
     e.stopPropagation();
     beginSideEventRename(side.dataset.sideId);
@@ -10362,8 +10462,16 @@ function onGanttPointerDown(e) {
   if (ganttSwapAnimating) return;
   if (e.target.closest('[data-week-sprint]')) return;
   if (ganttCreateDraft || sideEventDraft || sideEventRenameId != null || e.target.closest('.gantt-create-input, .gantt-segment--naming, .gantt-side-event--naming')) return;
+  if (e.target.closest('.gantt-all-day-event')) {
+    e.preventDefault();
+    return;
+  }
   const sideHit = e.target.closest('.gantt-side-event, .gantt-side-joint');
   if (sideHit) {
+    if (sideEventById(sideHit.dataset.sideId)?.subscriptionId) {
+      e.preventDefault();
+      return;
+    }
     const sideEl = sideHit.classList.contains('gantt-side-event')
       ? sideHit
       : ganttChart?.querySelector(`.gantt-side-event[data-side-id="${CSS.escape(sideHit.dataset.sideId || '')}"]`);
@@ -10480,7 +10588,7 @@ function onGanttContextMenu(e) {
     return;
   }
   if (!isGanttWeekView()) return;
-  const side = e.target.closest('.gantt-side-event, .gantt-side-joint');
+  const side = e.target.closest('.gantt-side-event, .gantt-side-joint, .gantt-all-day-event');
   if (side && !side.classList.contains('gantt-side-event--naming') && !side.classList.contains('gantt-side-event--draft')) {
     e.preventDefault();
     e.stopPropagation();
@@ -11075,12 +11183,14 @@ function shiftGanttWeek(days) {
   ganttWeekStartKey = addDateKeys(ganttWeekStartKey || weekStartDateKey(todayDateKey()), days);
   syncGanttWindowControls();
   renderGanttChart();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
 }
 
 function showGanttThisWeek() {
   ganttWeekStartKey = weekStartDateKey(todayDateKey());
   syncGanttWindowControls();
   renderGanttChart();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
 }
 
 function resetGanttWeekWindow() {
@@ -11213,6 +11323,203 @@ function onGanttUnscheduledClick(e) {
   addGanttTask(Number(btn.dataset.taskIndex));
 }
 
+let calendarSubscriptions = [];
+let calendarRange = { start: null, end: null };
+let calendarSyncedAt = 0;
+let calendarSyncing = false;
+let calendarFormError = '';
+const CALENDAR_REOPEN_SYNC_MS = 60 * 1000;
+
+function schedulerCalendarNeedsSync() {
+  if (!calendarSyncedAt || Date.now() - calendarSyncedAt >= CALENDAR_REOPEN_SYNC_MS) return true;
+  return calendarWeekNeedsSync();
+}
+
+function calendarSubscriptionById(id) {
+  return calendarSubscriptions.find((item) => item.id === id) || null;
+}
+
+function mergeCalendarSideEvents(existing, { activeIds, updates } = {}) {
+  const list = Array.isArray(existing) ? existing : [];
+  const active = new Set((Array.isArray(activeIds) ? activeIds : []).filter((id) => typeof id === 'string' && id));
+  const changed = updates && typeof updates === 'object' ? updates : {};
+  const overrides = new Map();
+  list.forEach((event) => {
+    if (!event?.subscriptionId || !event.ganttColorCustom || !event.id) return;
+    if (typeof event.ganttColor !== 'string' || !event.ganttColor) return;
+    overrides.set(event.id, event.ganttColor);
+  });
+  const manual = list.filter((event) => !event?.subscriptionId);
+  const kept = list.filter((event) => (
+    event?.subscriptionId
+    && active.has(event.subscriptionId)
+    && !Object.prototype.hasOwnProperty.call(changed, event.subscriptionId)
+  ));
+  const incoming = [];
+  active.forEach((id) => {
+    if (!Object.prototype.hasOwnProperty.call(changed, id)) return;
+    const events = Array.isArray(changed[id]) ? changed[id] : [];
+    events.forEach((event) => {
+      if (event?.subscriptionId !== id) return;
+      if (!overrides.has(event.id)) {
+        incoming.push(event);
+        return;
+      }
+      incoming.push({
+        ...event,
+        ganttColor: overrides.get(event.id),
+        ganttColorCustom: true,
+      });
+    });
+  });
+  return [...manual, ...kept, ...incoming];
+}
+
+function formatCalendarSyncTime(stamp) {
+  if (!stamp) return '';
+  const date = new Date(stamp);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+function calendarStatusText(subscription) {
+  if (subscription.lastError) return subscription.lastError;
+  const time = formatCalendarSyncTime(subscription.lastSyncedAt);
+  return time ? `Last synced ${time}` : 'Not synced yet';
+}
+
+function renderCalendarsModal() {
+  if (!ganttCalendarsList) return;
+  const hasCalendars = calendarSubscriptions.length > 0;
+  ganttCalendarsEmpty?.classList.toggle('hidden', hasCalendars);
+  ganttCalendarsList.innerHTML = calendarSubscriptions.map((subscription) => {
+    const color = ganttColorValue(subscription.color || 'sky');
+    const meta = calendarSyncing ? 'Syncing…' : calendarStatusText(subscription);
+    const host = subscription.host ? `${subscription.host} · ` : '';
+    return `
+      <li class="gantt-calendars-item">
+        <span class="gantt-calendars-swatch" style="--side-fill:${color};" aria-hidden="true"></span>
+        <span class="gantt-calendars-name">${escapeHtml(subscription.name || 'Calendar')}</span>
+        <button type="button" class="gantt-calendars-remove" data-calendar-remove="${escapeHtml(subscription.id)}">Remove</button>
+        <span class="gantt-calendars-meta${subscription.lastError && !calendarSyncing ? ' gantt-calendars-meta--error' : ''}">${escapeHtml(`${host}${meta}`)}</span>
+      </li>
+    `;
+  }).join('');
+  if (ganttCalendarsStatus) {
+    const formMessage = calendarSyncing ? 'Syncing…' : calendarFormError;
+    ganttCalendarsStatus.textContent = formMessage;
+    ganttCalendarsStatus.classList.toggle('schedule-api-status--error', !calendarSyncing && !!calendarFormError);
+  }
+  if (ganttCalendarsAddBtn) ganttCalendarsAddBtn.disabled = calendarSyncing;
+  if (ganttCalendarsSyncBtn) {
+    ganttCalendarsSyncBtn.disabled = calendarSyncing || !hasCalendars;
+    ganttCalendarsSyncBtn.textContent = calendarSyncing ? 'Syncing…' : 'Sync now';
+  }
+  if (ganttCalendarsUrlInput) ganttCalendarsUrlInput.disabled = calendarSyncing;
+  if (ganttCalendarsNameInput) ganttCalendarsNameInput.disabled = calendarSyncing;
+}
+
+function visibleCalendarRange() {
+  if (!ganttTarget || !isGanttWeekView()) return {};
+  const dates = weekDates();
+  return { visibleStart: dates[0], visibleEnd: dates[dates.length - 1] };
+}
+
+function calendarWeekNeedsSync() {
+  if (!calendarRange.start || !calendarRange.end) return true;
+  const dates = weekDates();
+  return dates[0] < calendarRange.start || dates[dates.length - 1] > calendarRange.end;
+}
+
+function applyCalendarSync(payload) {
+  if (!payload || !Array.isArray(payload.subscriptions)) return;
+  calendarSyncedAt = Date.now();
+  calendarSubscriptions = payload.subscriptions;
+  if (payload.rangeStart && payload.rangeEnd) {
+    calendarRange = { start: payload.rangeStart, end: payload.rangeEnd };
+  }
+  const next = normalizeSideEvents(mergeCalendarSideEvents(state.sideEvents, {
+    activeIds: Array.isArray(payload.activeIds) ? payload.activeIds : calendarSubscriptions.map((item) => item.id),
+    updates: payload.updates && typeof payload.updates === 'object' ? payload.updates : {},
+  }));
+  const changed = JSON.stringify(next) !== JSON.stringify(state.sideEvents || []);
+  state.sideEvents = next;
+  renderCalendarsModal();
+  if (!changed) return;
+  persist({ skipUndoCheckpoint: true, skipBackupRotation: true });
+  if (ganttTarget && ganttModal && !ganttModal.classList.contains('hidden')) renderGanttChart();
+}
+
+function requestCalendarSync() {
+  if (!window.slashIt?.calendar?.sync) return Promise.resolve();
+  calendarSyncing = true;
+  renderCalendarsModal();
+  return window.slashIt.calendar.sync(visibleCalendarRange()).then((result) => {
+    calendarSyncing = false;
+    applyCalendarSync(result);
+    return result;
+  }).catch(() => {
+    calendarSyncing = false;
+    calendarFormError = 'Sync failed.';
+    renderCalendarsModal();
+  });
+}
+
+async function addCalendarFromModal() {
+  const url = ganttCalendarsUrlInput?.value.trim() || '';
+  const name = ganttCalendarsNameInput?.value.trim() || '';
+  if (!url) {
+    calendarFormError = 'Add a calendar link.';
+    renderCalendarsModal();
+    return;
+  }
+  calendarSyncing = true;
+  calendarFormError = '';
+  renderCalendarsModal();
+  try {
+    const previousIds = new Set(calendarSubscriptions.map((item) => item.id));
+    const result = await window.slashIt.calendar.add({
+      url,
+      name,
+      ...visibleCalendarRange(),
+    });
+    calendarSyncing = false;
+    const added = (result?.subscriptions || []).some((item) => !previousIds.has(item.id));
+    if (added) {
+      calendarFormError = '';
+      if (ganttCalendarsUrlInput) ganttCalendarsUrlInput.value = '';
+      if (ganttCalendarsNameInput) ganttCalendarsNameInput.value = '';
+    } else if (!result?.ok) {
+      calendarFormError = result?.error || 'Could not add the calendar.';
+    }
+    applyCalendarSync(result);
+  } catch {
+    calendarSyncing = false;
+    calendarFormError = 'Could not add the calendar.';
+    renderCalendarsModal();
+  }
+}
+
+async function removeCalendarFromModal(id) {
+  calendarSyncing = true;
+  calendarFormError = '';
+  renderCalendarsModal();
+  try {
+    const result = await window.slashIt.calendar.remove(id);
+    calendarSyncing = false;
+    if (!result?.ok) calendarFormError = result?.error || 'Could not remove the calendar.';
+    applyCalendarSync(result);
+  } catch {
+    calendarSyncing = false;
+    calendarFormError = 'Could not remove the calendar.';
+    renderCalendarsModal();
+  }
+}
+
 function setupGanttInteractions() {
   ganttChart?.addEventListener('pointerdown', onGanttPointerDown);
   ganttChart?.addEventListener('pointermove', updateSideEventHint);
@@ -11267,6 +11574,28 @@ function setupGanttInteractions() {
   ganttWindowGearBtn?.addEventListener('click', toggleGanttWindowModal);
   ganttWindowModal?.addEventListener('click', (e) => {
     if (e.target === ganttWindowModal) closeGanttWindowModal({ restoreFocus: true });
+  });
+  ganttCalendarsAddBtn?.addEventListener('click', () => {
+    void addCalendarFromModal();
+  });
+  ganttCalendarsSyncBtn?.addEventListener('click', () => {
+    calendarFormError = '';
+    void requestCalendarSync();
+  });
+  ganttCalendarsList?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-calendar-remove]');
+    if (!button || calendarSyncing) return;
+    void removeCalendarFromModal(button.dataset.calendarRemove);
+  });
+  ganttCalendarsUrlInput?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    void addCalendarFromModal();
+  });
+  ganttCalendarsNameInput?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    void addCalendarFromModal();
   });
   ganttModal?.addEventListener('click', (e) => {
     if (!ganttColorMenu.classList.contains('hidden')) return;
@@ -11585,7 +11914,7 @@ function captureUndoSnapshot() {
     expandedSessionIds: expandedSessionIdsForSnapshot(),
     weekWindowStartMinutes: state.weekWindowStartMinutes,
     weekWindowEndMinutes: state.weekWindowEndMinutes,
-    sideEvents: structuredClone(state.sideEvents || []),
+    sideEvents: structuredClone((state.sideEvents || []).filter((event) => !event.subscriptionId)),
   };
 }
 
@@ -11614,7 +11943,11 @@ function applyUndoSnapshot(snapshot) {
   });
   state.weekWindowStartMinutes = weekWindow.windowStartMinutes;
   state.weekWindowEndMinutes = weekWindow.windowEndMinutes;
-  state.sideEvents = normalizeSideEvents(snapshot.sideEvents);
+  const subscribed = (state.sideEvents || []).filter((event) => event.subscriptionId);
+  state.sideEvents = [
+    ...normalizeSideEvents(snapshot.sideEvents).filter((event) => !event.subscriptionId),
+    ...subscribed,
+  ];
   state.selectedTasks.clear();
   state.lastSelected = null;
   state.renamingSessionId = null;
@@ -19954,6 +20287,10 @@ window.slashIt?.scheduleApi?.onStatusChanged((status) => {
   applyScheduleApiStatus(status);
 });
 
+window.slashIt?.calendar?.onUpdated((payload) => {
+  applyCalendarSync(payload);
+});
+
 function collectListEditorTasks() {
   const rows = templatesModalBody?.querySelectorAll('#template-editor-list-tasks > [data-task-row]') || [];
   return [...rows].map((row) => {
@@ -23593,6 +23930,7 @@ async function init() {
 
   maybeOpenFirstRunOnboarding();
   void refreshLicenseStatus();
+  void requestCalendarSync();
   if (!isOnboardingOpen()) void maybeAutoShowWhatsNew();
 }
 
