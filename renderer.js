@@ -93,6 +93,8 @@ const state = {
   },
   weekWindowStartMinutes: null,
   weekWindowEndMinutes: null,
+  weekStartsOn: 0,
+  hiddenWeekdays: [],
   sideEvents: [],
   recentGanttColors: [],
   scheduleApiUrl: '',
@@ -389,6 +391,10 @@ const ganttWeekPrevBtn = document.getElementById('gantt-week-prev');
 const ganttWeekNextBtn = document.getElementById('gantt-week-next');
 const ganttWeekTodayBtn = document.getElementById('gantt-week-today');
 const ganttWeekResetBtn = document.getElementById('gantt-week-reset');
+const ganttWeekFocusBtn = document.getElementById('gantt-week-focus');
+const ganttWeekSettings = document.getElementById('gantt-week-settings');
+const ganttWeekStartDays = document.getElementById('gantt-week-start-days');
+const ganttWeekShowDays = document.getElementById('gantt-week-show-days');
 const ganttWeekRange = document.getElementById('gantt-week-range');
 const ganttWeekSprintModal = document.getElementById('gantt-week-sprint-modal');
 const ganttWeekSprintMessage = document.getElementById('gantt-week-sprint-message');
@@ -544,6 +550,8 @@ let ganttTarget = null;
 let schedulerPlacementUndo = [];
 let ganttView = 'day';
 let ganttWeekStartKey = null;
+let ganttFocusToday = false;
+const WEEKDAY_LABELS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 let ganttWeekFittedKey = null;
 let ganttWeekScrollIntent = false;
 let ganttWeekSnapTimers = [];
@@ -3642,9 +3650,22 @@ function addDateKeys(key, days) {
   return todayDateKey(date);
 }
 
+function normalizeWeekStartsOn(value) {
+  const day = Number(value);
+  return Number.isInteger(day) && day >= 0 && day <= 6 ? day : 0;
+}
+
+function normalizeHiddenWeekdays(value) {
+  if (!Array.isArray(value)) return [];
+  const days = [...new Set(value.map((day) => Number(day)).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))];
+  return days.length >= 7 ? [] : days.sort((a, b) => a - b);
+}
+
 function weekStartDateKey(key) {
   const date = parseDateKey(key) || new Date();
-  date.setDate(date.getDate() - date.getDay());
+  const start = normalizeWeekStartsOn(state.weekStartsOn);
+  const delta = (date.getDay() - start + 7) % 7;
+  date.setDate(date.getDate() - delta);
   return todayDateKey(date);
 }
 
@@ -7247,6 +7268,16 @@ function weekDates() {
   return Array.from({ length: 7 }, (_, index) => addDateKeys(start, index));
 }
 
+function visibleWeekDates() {
+  if (ganttFocusToday) return [todayDateKey()];
+  const hidden = new Set(normalizeHiddenWeekdays(state.hiddenWeekdays));
+  const dates = weekDates().filter((date) => {
+    const parsed = parseDateKey(date);
+    return parsed && !hidden.has(parsed.getDay());
+  });
+  return dates.length ? dates : weekDates();
+}
+
 function getGanttTimeline() {
   if (weekSchedulerAvailable()) return getWeekWindowTimeline();
   return getPlacementTimeline(getGanttSession());
@@ -7969,8 +8000,22 @@ function normalizeSideEvent(raw) {
 }
 
 function normalizeSideEvents(list) {
-  if (!Array.isArray(list)) return [];
-  return list.map(normalizeSideEvent).filter(Boolean);
+  const events = (Array.isArray(list) ? list : []).map(normalizeSideEvent).filter(Boolean);
+  const preferred = new Map();
+  events.forEach((event) => {
+    const current = preferred.get(event.id);
+    if (!current || (event.subscriptionId && !current.subscriptionId) || (event.allDay && !current.allDay)) {
+      preferred.set(event.id, event);
+    }
+  });
+  const seen = new Set();
+  const unique = [];
+  events.forEach((event) => {
+    if (seen.has(event.id)) return;
+    seen.add(event.id);
+    unique.push(preferred.get(event.id));
+  });
+  return unique;
 }
 
 function sideEventById(id) {
@@ -8549,7 +8594,7 @@ function commitSideEventDrag(drag) {
 }
 
 function renderWeekGanttChart() {
-  const maxAllDay = weekDates().reduce((max, date) => Math.max(max, allDayEventsForDate(date).length), 0);
+  const maxAllDay = visibleWeekDates().reduce((max, date) => Math.max(max, allDayEventsForDate(date).length), 0);
   if (maxAllDay) {
     ganttChart.style.setProperty('--gantt-week-label', `calc((108px + ${maxAllDay} * 21px) * var(--edit-scale))`);
   } else {
@@ -8562,7 +8607,12 @@ function renderWeekGanttChart() {
   const today = todayDateKey();
   const sprintEnabled = isLabsFeatureEnabled('designSprints');
   const timeline = timelineForDate(today);
-  const rows = weekDates().map((date) => {
+  const dedupedSideEvents = normalizeSideEvents(state.sideEvents);
+  if (dedupedSideEvents.length !== (state.sideEvents || []).length) {
+    state.sideEvents = dedupedSideEvents;
+    persist({ skipUndoCheckpoint: true, skipBackupRotation: true });
+  }
+  const rows = visibleWeekDates().map((date) => {
     const layout = layoutForEntries(weekEntriesOnDate(date), timeline);
     const label = formatWeekdayLabel(date);
     const todayClass = date === today ? ' gantt-week-row--today' : '';
@@ -8629,6 +8679,7 @@ function renderGanttChart() {
   if (!ganttTarget || !ganttChart || !ganttUnscheduled) return;
   const weekView = isGanttWeekView();
   ganttChart.classList.toggle('gantt-chart--week', weekView);
+  ganttChart.classList.toggle('gantt-chart--focus-day', weekView && ganttFocusToday);
   ganttStage?.classList.toggle('gantt-stage--week', weekView);
   if (isGanttWeekView()) {
     renderWeekGanttChart();
@@ -8825,6 +8876,8 @@ function syncGanttToolbar() {
   ganttViewDayBtn?.setAttribute('aria-pressed', week ? 'false' : 'true');
   ganttViewWeekBtn?.setAttribute('aria-pressed', week ? 'true' : 'false');
   ganttWeekNav?.classList.toggle('hidden', !week);
+  ganttWeekSettings?.classList.toggle('hidden', !available);
+  ganttWeekFocusBtn?.setAttribute('aria-pressed', ganttFocusToday ? 'true' : 'false');
   if (week && ganttWeekRange) {
     ganttWeekRange.textContent = formatWeekRangeLabel(ganttWeekStartKey || weekStartDateKey(todayDateKey()));
   }
@@ -8832,7 +8885,7 @@ function syncGanttToolbar() {
 
 function syncWeekWindowFields() {
   ganttWindow?.classList.remove('hidden');
-  ganttWindowScope?.classList.remove('hidden');
+  ganttWindowScope?.classList.add('hidden');
   ganttWindowClearBtn?.classList.remove('hidden');
   ganttModalRange?.classList.add('hidden');
   if (ganttWindowStartInput && document.activeElement !== ganttWindowStartInput) {
@@ -8850,8 +8903,47 @@ function syncGanttWindowGear() {
   if (!visible) closeGanttWindowModal();
 }
 
+function renderWeekSettings() {
+  if (!ganttWeekStartDays || !ganttWeekShowDays) return;
+  const start = normalizeWeekStartsOn(state.weekStartsOn);
+  const hidden = new Set(normalizeHiddenWeekdays(state.hiddenWeekdays));
+  ganttWeekStartDays.innerHTML = WEEKDAY_LABELS.map((label, day) => `
+    <button type="button" class="gantt-week-day-btn" role="radio" data-week-start="${day}" aria-checked="${day === start ? 'true' : 'false'}">${label}</button>
+  `).join('');
+  ganttWeekShowDays.innerHTML = WEEKDAY_LABELS.map((label, day) => `
+    <button type="button" class="gantt-week-day-btn" data-week-show="${day}" aria-pressed="${hidden.has(day) ? 'false' : 'true'}">${label}</button>
+  `).join('');
+}
+
+function setWeekStartsOn(day) {
+  const next = normalizeWeekStartsOn(day);
+  if (next === normalizeWeekStartsOn(state.weekStartsOn)) return;
+  const anchor = addDateKeys(ganttWeekStartKey || weekStartDateKey(todayDateKey()), 3);
+  state.weekStartsOn = next;
+  ganttWeekStartKey = weekStartDateKey(anchor);
+  persist({ skipUndoCheckpoint: true });
+  renderWeekSettings();
+  syncGanttWindowControls();
+  renderGanttChart();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
+}
+
+function toggleHiddenWeekday(day) {
+  const weekday = normalizeWeekStartsOn(day);
+  const hidden = new Set(normalizeHiddenWeekdays(state.hiddenWeekdays));
+  if (hidden.has(weekday)) hidden.delete(weekday);
+  else if (hidden.size >= 6) return;
+  else hidden.add(weekday);
+  state.hiddenWeekdays = [...hidden].sort((a, b) => a - b);
+  persist({ skipUndoCheckpoint: true });
+  renderWeekSettings();
+  syncGanttWindowControls();
+  renderGanttChart();
+}
+
 function openGanttWindowModal() {
   if (!ganttWindowModal || !ganttWindow || ganttWindow.classList.contains('hidden')) return;
+  renderWeekSettings();
   renderCalendarsModal();
   ganttWindowModal.classList.remove('hidden');
   ganttWindowGearBtn?.setAttribute('aria-expanded', 'true');
@@ -11180,6 +11272,7 @@ function showGanttWeek() {
 }
 
 function shiftGanttWeek(days) {
+  ganttFocusToday = false;
   ganttWeekStartKey = addDateKeys(ganttWeekStartKey || weekStartDateKey(todayDateKey()), days);
   syncGanttWindowControls();
   renderGanttChart();
@@ -11187,7 +11280,17 @@ function shiftGanttWeek(days) {
 }
 
 function showGanttThisWeek() {
+  ganttFocusToday = false;
   ganttWeekStartKey = weekStartDateKey(todayDateKey());
+  syncGanttWindowControls();
+  renderGanttChart();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
+}
+
+function toggleGanttFocusToday() {
+  if (!isGanttWeekView()) return;
+  ganttFocusToday = !ganttFocusToday;
+  if (ganttFocusToday) ganttWeekStartKey = weekStartDateKey(todayDateKey());
   syncGanttWindowControls();
   renderGanttChart();
   if (calendarWeekNeedsSync()) requestCalendarSync();
@@ -11349,7 +11452,6 @@ function mergeCalendarSideEvents(existing, { activeIds, updates } = {}) {
     if (typeof event.ganttColor !== 'string' || !event.ganttColor) return;
     overrides.set(event.id, event.ganttColor);
   });
-  const manual = list.filter((event) => !event?.subscriptionId);
   const kept = list.filter((event) => (
     event?.subscriptionId
     && active.has(event.subscriptionId)
@@ -11372,6 +11474,8 @@ function mergeCalendarSideEvents(existing, { activeIds, updates } = {}) {
       });
     });
   });
+  const subscribedIds = new Set([...kept, ...incoming].map((event) => event && event.id).filter(Boolean));
+  const manual = list.filter((event) => !event?.subscriptionId && !subscribedIds.has(event.id));
   return [...manual, ...kept, ...incoming];
 }
 
@@ -11560,6 +11664,17 @@ function setupGanttInteractions() {
   ganttWeekNextBtn?.addEventListener('click', () => shiftGanttWeek(7));
   ganttWeekTodayBtn?.addEventListener('click', showGanttThisWeek);
   ganttWeekResetBtn?.addEventListener('click', resetGanttWeekWindow);
+  ganttWeekFocusBtn?.addEventListener('click', toggleGanttFocusToday);
+  ganttWeekStartDays?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-week-start]');
+    if (!button) return;
+    setWeekStartsOn(Number(button.dataset.weekStart));
+  });
+  ganttWeekShowDays?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-week-show]');
+    if (!button) return;
+    toggleHiddenWeekday(Number(button.dataset.weekShow));
+  });
   ganttWeekSprintReplaceBtn?.addEventListener('click', confirmWeekSprintReplace);
   ganttWeekSprintCancelBtn?.addEventListener('click', closeWeekSprintModal);
   ganttWeekSprintModal?.addEventListener('click', (e) => {
@@ -12178,6 +12293,8 @@ function buildPersistPayload() {
     pinnedSessionListFilters: state.pinnedSessionListFilters,
     weekWindowStartMinutes: state.weekWindowStartMinutes,
     weekWindowEndMinutes: state.weekWindowEndMinutes,
+    weekStartsOn: normalizeWeekStartsOn(state.weekStartsOn),
+    hiddenWeekdays: normalizeHiddenWeekdays(state.hiddenWeekdays),
     recentGanttColors: normalizeRecentGanttColors(state.recentGanttColors),
     sideEvents: normalizeSideEvents(state.sideEvents),
     labsFeatures: state.labsFeatures,
@@ -20529,6 +20646,9 @@ function applySavedData(saved, { mergeLabsFromLocal = true } = {}) {
   });
   state.weekWindowStartMinutes = weekWindow.windowStartMinutes;
   state.weekWindowEndMinutes = weekWindow.windowEndMinutes;
+  state.weekStartsOn = normalizeWeekStartsOn(saved.weekStartsOn);
+  state.hiddenWeekdays = normalizeHiddenWeekdays(saved.hiddenWeekdays);
+  renderWeekSettings();
   state.recentGanttColors = normalizeRecentGanttColors(saved.recentGanttColors);
   state.sideEvents = normalizeSideEvents(saved.sideEvents);
   state.scheduleApiUrl = typeof saved.scheduleApiUrl === 'string' ? saved.scheduleApiUrl.trim() : '';

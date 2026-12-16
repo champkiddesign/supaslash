@@ -508,7 +508,7 @@
               Schedule
             </button>
           </div>
-          <button type="button" id="gantt-window-gear" class="gantt-window-gear hidden" aria-label="Schedule window" title="Schedule window" aria-haspopup="dialog" aria-expanded="false" aria-controls="gantt-window-modal">
+          <button type="button" id="gantt-window-gear" class="gantt-window-gear hidden" aria-label="Schedule" title="Schedule" aria-haspopup="dialog" aria-expanded="false" aria-controls="gantt-window-modal">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3"/>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -545,6 +545,12 @@
                 <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
               </svg>
             </button>
+            <button type="button" id="gantt-week-focus" class="gantt-week-nav-btn gantt-week-nav-btn--chevron" aria-label="Today" title="Today" aria-pressed="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+              </svg>
+            </button>
           </div>
           <div id="gantt-chart" class="gantt-chart"></div>
         </div>
@@ -573,8 +579,9 @@
 
   <div id="gantt-window-modal" class="clear-session-modal clear-session-modal--stacked hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-window-modal-title">
     <div class="clear-session-modal-card session-window-modal-card">
-      <h3 id="gantt-window-modal-title" class="clear-session-modal-title">Schedule window</h3>
+      <h3 id="gantt-window-modal-title" class="clear-session-modal-title">Schedule</h3>
       <div id="gantt-window" class="gantt-window session-window-modal-body">
+        <h4 class="gantt-calendars-heading">Hours</h4>
         <span id="gantt-window-scope" class="gantt-window-scope hidden">Week</span>
         <label class="gantt-window-field session-window-field">
           <span class="billable-field-label">Start</span>
@@ -585,6 +592,17 @@
           <input id="gantt-window-end" type="text" class="session-window-input" placeholder="12:00 PM" autocomplete="off" />
         </label>
         <p id="gantt-window-fit" class="session-window-fit hidden"></p>
+      </div>
+      <div id="gantt-week-settings" class="gantt-week-settings">
+        <h4 class="gantt-calendars-heading">Week</h4>
+        <div class="gantt-week-setting">
+          <span class="billable-field-label">Starts</span>
+          <div id="gantt-week-start-days" class="gantt-week-day-row" role="radiogroup" aria-label="Week starts"></div>
+        </div>
+        <div class="gantt-week-setting">
+          <span class="billable-field-label">Show</span>
+          <div id="gantt-week-show-days" class="gantt-week-day-row" role="group" aria-label="Show days"></div>
+        </div>
       </div>
       <div id="gantt-calendars" class="gantt-calendars-body">
         <h4 class="gantt-calendars-heading">Calendars</h4>

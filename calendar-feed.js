@@ -339,7 +339,6 @@ function mergeSideEvents(existing, { activeIds, updates } = {}) {
   const active = new Set(Array.isArray(activeIds) ? activeIds.filter((id) => typeof id === 'string' && id) : []);
   const changed = updates && typeof updates === 'object' ? updates : {};
   const overrides = calendarColorOverrides(list);
-  const manual = list.filter((event) => !isSubscribedSideEvent(event));
   const kept = list.filter((event) => (
     isSubscribedSideEvent(event)
     && active.has(event.subscriptionId)
@@ -355,6 +354,8 @@ function mergeSideEvents(existing, { activeIds, updates } = {}) {
       }
     });
   });
+  const subscribedIds = new Set([...kept, ...incoming].map((event) => event && event.id).filter(Boolean));
+  const manual = list.filter((event) => !isSubscribedSideEvent(event) && !subscribedIds.has(event.id));
   return [...manual, ...kept, ...incoming];
 }
 

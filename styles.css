@@ -5046,7 +5046,8 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
 
 .gantt-view-btn--active,
 .gantt-view-btn:hover,
-.gantt-week-nav-btn:hover {
+.gantt-week-nav-btn:hover,
+.gantt-week-nav-btn[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -5535,13 +5536,53 @@ button.gantt-week-day:hover,
   white-space: nowrap;
 }
 
-.gantt-calendars-body {
+.gantt-calendars-body,
+.gantt-week-settings {
   display: flex;
   flex-direction: column;
   gap: calc(12px * var(--edit-scale));
   margin-bottom: calc(20px * var(--edit-scale));
   padding-top: calc(16px * var(--edit-scale));
   border-top: 1px solid var(--border);
+}
+
+.gantt-week-settings.hidden {
+  display: none;
+}
+
+.gantt-week-setting {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--edit-scale));
+}
+
+.gantt-week-day-row {
+  display: flex;
+  gap: calc(4px * var(--edit-scale));
+}
+
+.gantt-week-day-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: calc(6px * var(--edit-scale)) 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--edit-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.gantt-week-day-btn:hover,
+.gantt-week-day-btn[aria-checked="true"],
+.gantt-week-day-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .gantt-calendars-heading {
