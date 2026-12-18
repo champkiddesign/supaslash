@@ -25,7 +25,7 @@
     <header class="edit-header">
       <div class="edit-header-row">
         <div class="app-logo" aria-hidden="true">
-          <img src="assets/supaslash-logo.png" alt="" class="app-logo-image" width="447" height="125" />
+          <img src="assets/supaslash-mark.png" alt="" class="app-logo-image" width="555" height="278" />
         </div>
         <div class="edit-header-actions">
           <div id="workspace-tabs" class="workspace-tabs hidden" role="tablist" aria-label="Workspace">
@@ -100,10 +100,6 @@
       <section class="task-section task-section--session">
         <div class="section-header">
           <h2 class="section-label section-label--bright" data-tutorial="queue-panel">Queue:</h2>
-          <div class="section-header-actions">
-            <button id="move-back-to-list-btn" class="section-action-btn" type="button" data-tutorial="move-back" disabled>Move back</button>
-            <button id="clear-session-btn" class="section-action-btn" type="button" data-tutorial="clear-tasks" disabled>Clear tasks</button>
-          </div>
         </div>
         <ul id="session-list" class="task-list" data-list="session"></ul>
       </section>
@@ -457,13 +453,17 @@
     </div>
 
     <div id="tutorial-overlay" class="tutorial-overlay hidden" aria-hidden="true">
-      <div class="tutorial-backdrop"></div>
+      <div id="tutorial-backdrop" class="tutorial-backdrop"></div>
+      <div id="tutorial-spotlight" class="tutorial-spotlight hidden"></div>
       <div id="tutorial-dots" class="tutorial-dots"></div>
       <div id="tutorial-tooltip" class="tutorial-tooltip hidden" role="dialog" aria-live="polite">
         <h4 id="tutorial-tooltip-title" class="tutorial-tooltip-title"></h4>
         <p id="tutorial-tooltip-body" class="tutorial-tooltip-body"></p>
       </div>
-      <button type="button" id="tutorial-done-btn" class="tutorial-exit-link">EXIT TUTORIAL</button>
+      <div class="tutorial-tour-actions">
+        <button type="button" id="tutorial-skip-btn" class="tutorial-exit-link">Skip</button>
+        <button type="button" id="tutorial-done-btn" class="tutorial-exit-link">Exit tutorial</button>
+      </div>
     </div>
   </div>
 
