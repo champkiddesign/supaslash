@@ -1,4 +1,33 @@
 const RELEASES = {
+  '1.0.30': {
+    releasedAt: '2026-12-19',
+    slides: [
+      {
+        title: 'A smoother Scheduler',
+        description: 'Pinch the trackpad to zoom the timeline in or out. Set the hours that frame each day, choose how many days sit on the board, and keep scrolling to load more days as you go. Hold Option and drag a task to duplicate it.',
+      },
+      {
+        title: 'The Scheduler',
+        description: 'It opens full screen, with a now line that moves with the clock. Color a task and that color follows it onto the sprint bar, so you can see what\'s next. Just launched: give the day the whole screen. Tap the new panel tab and your sessions slide away. One more tap and they glide back.',
+      },
+      {
+        title: 'Shape the day',
+        description: 'Draw, drag, swap, rename, recolor, and add subtasks without leaving the screen. Start sprint and the day runs in that order.',
+      },
+      {
+        title: 'Monday through Sunday',
+        description: 'Plan the whole week. Drag a task to any day and its time and length come with it. Today stays lit, and This week brings you back.',
+      },
+      {
+        title: 'Subscribe to a calendar',
+        description: 'Paste a private iCal link from Google Calendar or Apple Calendar. Those events stay on the week, and you can recolor them.',
+      },
+      {
+        title: 'Bug fixes and under the hood improvements',
+        description: 'Dates stay with every task, completed schedules stay in your history, and polish landed across sessions and the sprint bar.',
+      },
+    ],
+  },
   '1.0.29': {
     releasedAt: '2026-12-17',
     slides: [

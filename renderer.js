@@ -95,6 +95,7 @@ const state = {
   weekWindowEndMinutes: null,
   weekStartsOn: 0,
   hiddenWeekdays: [],
+  scheduleDayCount: 7,
   sideEvents: [],
   recentGanttColors: [],
   scheduleApiUrl: '',
@@ -397,6 +398,8 @@ const ganttWeekResetBtn = document.getElementById('gantt-week-reset');
 const ganttWeekFocusBtn = document.getElementById('gantt-week-focus');
 const ganttWeekSettings = document.getElementById('gantt-week-settings');
 const ganttWeekStartDays = document.getElementById('gantt-week-start-days');
+const ganttWeekStartSetting = document.getElementById('gantt-week-start-setting');
+const ganttWeekDayCount = document.getElementById('gantt-week-day-count');
 const ganttWeekShowDays = document.getElementById('gantt-week-show-days');
 const ganttWeekRange = document.getElementById('gantt-week-range');
 const ganttWeekSprintModal = document.getElementById('gantt-week-sprint-modal');
@@ -404,6 +407,7 @@ const ganttWeekSprintMessage = document.getElementById('gantt-week-sprint-messag
 const ganttWeekSprintReplaceBtn = document.getElementById('gantt-week-sprint-replace');
 const ganttWeekSprintCancelBtn = document.getElementById('gantt-week-sprint-cancel');
 const backToEditBtn = document.getElementById('back-to-edit-btn');
+const timerSchedulerBtn = document.getElementById('timer-scheduler-btn');
 const timerSizeBtn = document.getElementById('timer-size-btn');
 const timerHideBtn = document.getElementById('timer-hide-btn');
 const timerHideToast = document.getElementById('timer-hide-toast');
@@ -467,6 +471,7 @@ const historyExportCsvBtn = document.getElementById('history-export-csv-btn');
 const taskContextMenu = document.getElementById('task-context-menu');
 const taskContextEditDetailsBtn = document.getElementById('task-context-edit-details');
 const taskContextCompleteBtn = document.getElementById('task-context-complete');
+const taskContextIncompleteBtn = document.getElementById('task-context-incomplete');
 const taskContextDuplicateBtn = document.getElementById('task-context-duplicate');
 const taskContextConvertSessionBtn = document.getElementById('task-context-convert-session');
 const taskContextDeleteBtn = document.getElementById('task-context-delete');
@@ -554,6 +559,12 @@ let schedulerPlacementUndo = [];
 let ganttView = 'day';
 let ganttWeekStartKey = null;
 let ganttFocusToday = false;
+let ganttWeekLoadedStart = null;
+let ganttWeekLoadedEnd = null;
+let ganttWeekJumpToWindow = true;
+let ganttWeekDaySnapTimer = 0;
+let ganttWeekLastScrollTop = 0;
+let ganttWeekScrollAnchor = null;
 const WEEKDAY_LABELS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 let ganttWeekFittedKey = null;
 let ganttWeekScrollIntent = false;
@@ -646,7 +657,7 @@ const SESSION_HISTORY_MAX = 200;
 const FOCUS_BAR_BASE_HEIGHT = 56;
 const FOCUS_BAR_BASE_MIN_WIDTH = 300;
 const FOCUS_BAR_BASE_MAX_WIDTH = 450;
-const FOCUS_BAR_ACTIONS_OPEN_EXTRA = 192;
+const FOCUS_BAR_ACTIONS_OPEN_EXTRA = 228;
 const FOCUS_BAR_SCALE_SMALL = 0.75;
 const DESIGN_SPRINT_BAR_HEIGHT = 30;
 const DESIGN_SPRINT_BAR_HEIGHT_INLINE = 18;
@@ -987,8 +998,18 @@ function syncDesignSprintTimeModalPresentation(open) {
   syncDesignSprintInteraction();
 }
 
+function isClassicFocusSchedulerOpen() {
+  return state.mode === 'focus' && sprintSchedulerOpen && !isDesignSprintFocus();
+}
+
 function getFocusWindowModeOptions() {
   if (isDesignSprintFocus()) return getDesignSprintWindowOptions();
+  if (isClassicFocusSchedulerOpen() && !isTimerBarFullscreen()) {
+    return {
+      overlay: true,
+      height: getDesignSprintTimeModalOverlayHeight(),
+    };
+  }
   if (isTimerBarFullscreen()) {
     return { fullscreen: true };
   }
@@ -1003,6 +1024,14 @@ function getFocusDimensionsPayload(barWidth) {
   if (isDesignSprintFocus()) {
     return {
       ...getDesignSprintWindowOptions(),
+      preservePosition: false,
+      focusPositionCustomized: false,
+    };
+  }
+  if (isClassicFocusSchedulerOpen() && !isTimerBarFullscreen()) {
+    return {
+      overlay: true,
+      height: getDesignSprintTimeModalOverlayHeight(),
       preservePosition: false,
       focusPositionCustomized: false,
     };
@@ -1438,25 +1467,50 @@ function sprintSchedulerSessionId() {
   return queued?.sourceSessionId || null;
 }
 
-function openSchedulerFromSprint() {
+function syncTimerSchedulerButton() {
+  if (!timerSchedulerBtn) return;
   const sessionId = sprintSchedulerSessionId();
-  if (!isLabsFeatureEnabled('scheduler') || !sessionId || !isDesignSprintFocus()) return;
-  closeDesignSprintActionsModal();
+  const show = state.mode === 'focus'
+    && !isDesignSprintFocus()
+    && isLabsFeatureEnabled('scheduler')
+    && !!sessionId;
+  timerSchedulerBtn.classList.toggle('hidden', !show);
+  timerSchedulerBtn.disabled = !show;
+}
+
+function openSchedulerFromFocus() {
+  const sessionId = sprintSchedulerSessionId();
+  if (!isLabsFeatureEnabled('scheduler') || !sessionId || state.mode !== 'focus') return;
+  if (isDesignSprintFocus()) closeDesignSprintActionsModal();
+  else {
+    setTimerActionsOpen(false);
+    closeSessionDrawer({ immediate: true });
+  }
   sprintSchedulerOpen = true;
   document.body.classList.add('design-sprint-scheduler-open');
   openGanttChart('queue', sessionId);
   scheduleFocusDimensionsUpdate();
   syncDesignSprintInteraction();
+  syncDesignSprintPauseBorder();
+}
+
+function openSchedulerFromSprint() {
+  openSchedulerFromFocus();
 }
 
 function returnToSprintFromScheduler() {
   sprintSchedulerOpen = false;
   document.body.classList.remove('design-sprint-scheduler-open');
-  alignSprintToScheduleClock({ sync: true });
-  if (isDesignSprintFocus()) renderDesignSprintBar();
+  if (isDesignSprintFocus()) {
+    alignSprintToScheduleClock({ sync: true });
+    renderDesignSprintBar();
+  } else {
+    renderFocusView();
+  }
   updateTimerDisplay();
   scheduleFocusDimensionsUpdate();
   syncDesignSprintInteraction();
+  syncDesignSprintPauseBorder();
 }
 
 function measureDesignSprintTaskMenuExtent() {
@@ -1919,7 +1973,7 @@ let designSprintInteractionPromise = Promise.resolve();
 
 function syncDesignSprintInteraction({ blurIfFocused = false } = {}) {
   if (!window.slashIt?.setDesignSprintInteraction) return;
-  const shortcut = isDesignSprintFocus();
+  const shortcut = state.mode === 'focus';
   const clickThrough = shouldDesignSprintPassClicks();
   const forwardMouse = clickThrough && isDesignSprintWrapUpToastVisible();
   syncDesignSprintToastPointerListener();
@@ -1932,8 +1986,8 @@ function syncDesignSprintInteraction({ blurIfFocused = false } = {}) {
     if (shortcut && registered === false && !designSprintShortcutFailureAlerted) {
       designSprintShortcutFailureAlerted = true;
       showAppAlert(
-        'A sprint shortcut is already in use, so the keyboard controls could not all be registered.',
-        { title: 'Sprint' },
+        'A timer shortcut is already in use, so the keyboard controls could not all be registered.',
+        { title: 'Timer' },
       );
     }
   }).catch((err) => {
@@ -1941,8 +1995,15 @@ function syncDesignSprintInteraction({ blurIfFocused = false } = {}) {
   });
 }
 
+function restoreHiddenTimerBarForShortcut() {
+  if (state.mode !== 'focus' || state.timerBarSize !== 'hidden') return false;
+  restoreTimerBarFromHide();
+  return true;
+}
+
 function handleDesignSprintSchedulerShortcut() {
-  if (!isDesignSprintFocus()) return;
+  if (state.mode !== 'focus') return;
+  if (restoreHiddenTimerBarForShortcut()) return;
   if (isDesignSprintShortcutModalOpen()) {
     closeDesignSprintShortcutModal();
     return;
@@ -1952,7 +2013,7 @@ function handleDesignSprintSchedulerShortcut() {
     return;
   }
   if (isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
-  openSchedulerFromSprint();
+  openSchedulerFromFocus();
 }
 
 function goToDashboardFromSprint() {
@@ -1972,28 +2033,32 @@ function goToDashboardFromSprint() {
 }
 
 function handleDesignSprintDashboardShortcut() {
-  if (!isDesignSprintFocus()) return;
+  if (state.mode !== 'focus') return;
+  restoreHiddenTimerBarForShortcut();
   goToDashboardFromSprint();
 }
 
 function handleDesignSprintCompleteShortcut() {
-  if (!isDesignSprintFocus() || sprintSchedulerOpen) return;
+  if (state.mode !== 'focus' || sprintSchedulerOpen) return;
   if (isDesignSprintShortcutModalOpen() || isEarlyFinishModalOpen()) return;
+  restoreHiddenTimerBarForShortcut();
   closeDesignSprintActionsModal();
   completeCurrentTask();
 }
 
 function handleDesignSprintPauseShortcut() {
-  if (!isDesignSprintFocus()) return;
+  if (state.mode !== 'focus') return;
   if (isDesignSprintShortcutModalOpen() || isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+  restoreHiddenTimerBarForShortcut();
   toggleTimer();
 }
 
 let lastDesignSprintTaskNavAt = 0;
 
 function handleDesignSprintTaskShortcut(direction) {
-  if (!isDesignSprintFocus() || sprintSchedulerOpen) return;
+  if (state.mode !== 'focus' || sprintSchedulerOpen) return;
   if (isDesignSprintShortcutModalOpen() || isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+  restoreHiddenTimerBarForShortcut();
   const now = Date.now();
   if (now - lastDesignSprintTaskNavAt < 50) return;
   lastDesignSprintTaskNavAt = now;
@@ -2014,25 +2079,32 @@ function handleDesignSprintTaskShortcut(direction) {
 }
 
 function handleDesignSprintShortcut() {
-  if (!isDesignSprintFocus() || sprintSchedulerOpen) return;
-  if (isDesignSprintShortcutModalOpen()) {
-    closeDesignSprintShortcutModal();
+  if (state.mode !== 'focus' || sprintSchedulerOpen) return;
+  restoreHiddenTimerBarForShortcut();
+  if (isDesignSprintFocus()) {
+    if (isDesignSprintShortcutModalOpen()) {
+      closeDesignSprintShortcutModal();
+      return;
+    }
+    if (isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
+    if (isDesignSprintTaskMenuOpen()) {
+      closeDesignSprintActionsModal();
+      return;
+    }
+    if (isDesignSprintWrapUpToastVisible()) {
+      openDesignSprintWrapUpFromToast();
+      return;
+    }
+    openDesignSprintActionsModal(null, { centered: true });
     return;
   }
-  if (isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
-  if (isDesignSprintTaskMenuOpen()) {
-    closeDesignSprintActionsModal();
-    return;
-  }
-  if (isDesignSprintWrapUpToastVisible()) {
-    openDesignSprintWrapUpFromToast();
-    return;
-  }
-  openDesignSprintActionsModal(null, { centered: true });
+  setTimerActionsOpen(!timerBar.classList.contains('timer-actions-open'));
 }
 
 function handleDesignSprintFullscreenShortcut() {
   if (state.mode !== 'focus') return;
+  if (sprintSchedulerOpen) return;
+  restoreHiddenTimerBarForShortcut();
   if (isDesignSprintFocus()) {
     toggleDesignSprintFullscreen();
     return;
@@ -2165,14 +2237,19 @@ function applyDesignSprintApproachGlow(next) {
 
 let designSprintPauseBorderOn = null;
 
+function focusPauseBorderUsesOverlay() {
+  if (isDesignSprintFocus()) return !isDesignSprintFullscreen();
+  return !(state.mode === 'focus' && isTimerBarFullscreen());
+}
+
 function syncDesignSprintPauseBorder() {
-  const paused = isDesignSprintFocus()
+  const paused = state.mode === 'focus'
     && !state.isRunning
     && !state.limitExpired
     && !isDesignSprintTimeModalOpen()
     && !isEarlyFinishModalOpen();
   document.body.classList.toggle('design-sprint-paused', paused);
-  const overlay = paused && !isDesignSprintFullscreen();
+  const overlay = paused && focusPauseBorderUsesOverlay();
   if (overlay === designSprintPauseBorderOn) return;
   designSprintPauseBorderOn = overlay;
   window.slashIt?.setSprintPauseBorder?.(overlay);
@@ -2658,6 +2735,32 @@ function updateTimerBarControlLabels() {
     timerHideBtn.title = 'Hide timer bar for 5 minutes';
     timerHideBtn.setAttribute('aria-label', 'Hide timer bar for 5 minutes');
   }
+  if (timerActionsToggle) {
+    const menuOpen = timerBar.classList.contains('timer-actions-open');
+    const menuLabel = menuOpen ? 'Hide actions' : 'More actions';
+    timerActionsToggle.title = `${menuLabel} (${shortcutLabel('sprintMenu')})`;
+    timerActionsToggle.setAttribute('aria-keyshortcuts', bindingToAccelerator(getShortcutBinding('sprintMenu')));
+  }
+  if (timerSchedulerBtn) {
+    timerSchedulerBtn.title = `Scheduler (${shortcutLabel('sprintScheduler')})`;
+    timerSchedulerBtn.setAttribute('aria-label', 'Scheduler');
+    timerSchedulerBtn.setAttribute('aria-keyshortcuts', bindingToAccelerator(getShortcutBinding('sprintScheduler')));
+  }
+  if (backToEditBtn) {
+    backToEditBtn.title = `Dashboard (${shortcutLabel('sprintDashboard')})`;
+    backToEditBtn.setAttribute('aria-label', 'Dashboard');
+    backToEditBtn.setAttribute('aria-keyshortcuts', bindingToAccelerator(getShortcutBinding('sprintDashboard')));
+  }
+  if (pauseBtn) {
+    const pauseLabel = state.isRunning ? 'Pause' : 'Resume';
+    pauseBtn.title = `${pauseLabel} (${shortcutLabel('sprintPause')})`;
+    pauseBtn.setAttribute('aria-keyshortcuts', bindingToAccelerator(getShortcutBinding('sprintPause')));
+  }
+  if (completeBtn) {
+    completeBtn.title = `Complete task (${shortcutLabel('sprintComplete')})`;
+    completeBtn.setAttribute('aria-keyshortcuts', bindingToAccelerator(getShortcutBinding('sprintComplete')));
+  }
+  syncTimerSchedulerButton();
 }
 
 function measureTimerBarWidth() {
@@ -2678,7 +2781,7 @@ function notifyFocusWindowLayoutChanged() {
 function applyFocusWindowSizeImmediate() {
   if (state.mode !== 'focus') return;
   if (!isDesignSprintFocus() && state.timerBarSize === 'hidden') return;
-  const payload = isDesignSprintFocus() || isTimerBarFullscreen()
+  const payload = isDesignSprintFocus() || isTimerBarFullscreen() || isClassicFocusSchedulerOpen()
     ? getFocusDimensionsPayload()
     : getFocusDimensionsPayload(measureTimerBarWidth());
   void window.slashIt.setFocusDimensions(payload).then(() => {
@@ -2689,14 +2792,16 @@ function applyFocusWindowSizeImmediate() {
       renderDesignSprintBar();
       return;
     }
-    if (drawerOpen && !isTimerBarFullscreen()) void window.slashIt.showSessionDrawer(getDrawerPayload());
+    if (drawerOpen && !isTimerBarFullscreen() && !isClassicFocusSchedulerOpen()) {
+      void window.slashIt.showSessionDrawer(getDrawerPayload());
+    }
   });
 }
 
 async function applyFocusWindowSize() {
   if (state.mode !== 'focus') return;
   if (!isDesignSprintFocus() && state.timerBarSize === 'hidden') return;
-  const payload = isDesignSprintFocus() || isTimerBarFullscreen()
+  const payload = isDesignSprintFocus() || isTimerBarFullscreen() || isClassicFocusSchedulerOpen()
     ? getFocusDimensionsPayload()
     : getFocusDimensionsPayload(measureTimerBarWidth());
   await window.slashIt.setFocusDimensions(payload);
@@ -2707,7 +2812,9 @@ async function applyFocusWindowSize() {
     renderDesignSprintBar();
     return;
   }
-  if (drawerOpen && !isTimerBarFullscreen()) await window.slashIt.showSessionDrawer(getDrawerPayload());
+  if (drawerOpen && !isTimerBarFullscreen() && !isClassicFocusSchedulerOpen()) {
+    await window.slashIt.showSessionDrawer(getDrawerPayload());
+  }
 }
 
 function restoreTimerBarFromHide() {
@@ -2720,6 +2827,7 @@ function restoreTimerBarFromHide() {
   updateTimerBarControlLabels();
   window.slashIt.showFocusWindow();
   applyFocusWindowSizeImmediate();
+  syncDesignSprintPauseBorder();
   persist();
 }
 
@@ -2737,6 +2845,7 @@ function hideTimerBar() {
   clearTimerBarHideNoticeTimeout();
   timerBarHideNoticeTimeout = setTimeout(finishTimerBarHide, TIMER_BAR_HIDE_NOTICE_MS);
   timerBarHideTimeout = setTimeout(restoreTimerBarFromHide, TIMER_BAR_HIDE_DURATION_MS);
+  syncDesignSprintPauseBorder();
   persist();
 }
 
@@ -2774,6 +2883,7 @@ function toggleTimerFullscreen() {
   updateTimerBarControlLabels();
   applyFocusWindowSizeImmediate();
   updateFullscreenTaskPanel();
+  syncDesignSprintPauseBorder();
   persist();
 }
 
@@ -2796,6 +2906,7 @@ function toggleTimerBarSize() {
   updateTimerBarControlLabels();
   applyFocusWindowSizeImmediate();
   updateFullscreenTaskPanel();
+  syncDesignSprintPauseBorder();
   persist();
 }
 
@@ -3668,12 +3779,34 @@ function normalizeHiddenWeekdays(value) {
   return days.length >= 7 ? [] : days.sort((a, b) => a - b);
 }
 
+function normalizeScheduleDayCount(value) {
+  const count = Number(value);
+  return count === 3 || count === 10 ? count : 7;
+}
+
+function scheduleDayCount() {
+  return normalizeScheduleDayCount(state.scheduleDayCount);
+}
+
+function scheduleWindowUsesWeekStart() {
+  return scheduleDayCount() === 7;
+}
+
 function weekStartDateKey(key) {
   const date = parseDateKey(key) || new Date();
   const start = normalizeWeekStartsOn(state.weekStartsOn);
   const delta = (date.getDay() - start + 7) % 7;
   date.setDate(date.getDate() - delta);
   return todayDateKey(date);
+}
+
+function scheduleWindowStartForDate(key) {
+  const dateKey = isDateKey(key) ? key : todayDateKey();
+  return scheduleWindowUsesWeekStart() ? weekStartDateKey(dateKey) : dateKey;
+}
+
+function currentScheduleWindowStartKey() {
+  return ganttWeekStartKey || scheduleWindowStartForDate(todayDateKey());
 }
 
 function formatWeekdayLabel(key) {
@@ -3685,7 +3818,7 @@ function formatWeekdayLabel(key) {
 
 function formatWeekRangeLabel(startKey) {
   const start = parseDateKey(startKey);
-  const end = parseDateKey(addDateKeys(startKey, 6));
+  const end = parseDateKey(addDateKeys(startKey, scheduleDayCount() - 1));
   if (!start || !end) return '';
   const sameMonth = start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
   const startLabel = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -4761,7 +4894,7 @@ const SHORTCUT_CATALOG = [
   { id: 'renameTask', label: 'Rename task', readOnly: true, keys: ['Double-click'] },
   { id: 'closeDialogs', label: 'Close menus and dialogs', readOnly: true, keys: ['Escape'] },
   { id: 'reorderTasks', label: 'Reorder tasks', readOnly: true, keys: ['Drag'] },
-  { id: 'sprintMenu', label: 'Open or close the sprint menu', context: 'sprintGlobal', global: true, acceleratorId: 'menu', binding: { key: 'm', ctrl: true, alt: true } },
+  { id: 'sprintMenu', label: 'Open or close the timer menu', context: 'sprintGlobal', global: true, acceleratorId: 'menu', binding: { key: 'm', ctrl: true, alt: true } },
   { id: 'sprintScheduler', label: 'Open or close the scheduler', context: 'sprintGlobal', global: true, acceleratorId: 'scheduler', binding: { key: 's', ctrl: true, alt: true } },
   { id: 'schedulerZoomIn', label: 'Zoom in on the scheduler', readOnly: true, keys: ['⌘ +'] },
   { id: 'schedulerZoomOut', label: 'Zoom out on the scheduler', readOnly: true, keys: ['⌘ −'] },
@@ -5659,8 +5792,14 @@ function scheduleTaskOverdue(task) {
 
 function sessionTasksForQueue(session) {
   if (!session) return [];
-  if (session.id !== BRAINDUMP_SESSION_ID) return session.tasks.filter(Boolean);
-  return session.tasks.filter((task) => task && !scheduleTaskHiddenFromList(task));
+  const schedulerOn = isLabsFeatureEnabled('scheduler');
+  const queueable = (task) => {
+    if (!task) return false;
+    if (session.id === BRAINDUMP_SESSION_ID && scheduleTaskHiddenFromList(task)) return false;
+    if (schedulerOn && taskScheduledForToday(task)) return false;
+    return true;
+  };
+  return session.tasks.filter(queueable);
 }
 
 function getPlannedSessionEstimateTotalMs(sessionId) {
@@ -6554,6 +6693,9 @@ function startQuickStartSession() {
     archiveCurrentSession('abandoned');
   }
 
+  retainCompletedSchedule(state.sessionTasks.filter((task) => task.completed), true);
+  parkIncompleteQueueTasks();
+
   state.quickStartRateSettings = rateSettings;
   state.designSprintMode = asDesignSprint;
   const startedAt = Date.now();
@@ -7257,18 +7399,228 @@ function timelineForDate() {
 }
 
 function weekDates() {
-  const start = ganttWeekStartKey || weekStartDateKey(todayDateKey());
-  return Array.from({ length: 7 }, (_, index) => addDateKeys(start, index));
+  const start = currentScheduleWindowStartKey();
+  return Array.from({ length: scheduleDayCount() }, (_, index) => addDateKeys(start, index));
+}
+
+function dateIsShownOnSchedule(date) {
+  const parsed = parseDateKey(date);
+  if (!parsed) return false;
+  return !normalizeHiddenWeekdays(state.hiddenWeekdays).includes(parsed.getDay());
+}
+
+function visibleDatesBetween(start, end) {
+  if (!isDateKey(start) || !isDateKey(end) || start > end) return [];
+  const dates = [];
+  for (let cursor = start; cursor <= end; cursor = addDateKeys(cursor, 1)) {
+    if (dateIsShownOnSchedule(cursor)) dates.push(cursor);
+  }
+  return dates;
 }
 
 function visibleWeekDates() {
   if (ganttFocusToday) return [todayDateKey()];
-  const hidden = new Set(normalizeHiddenWeekdays(state.hiddenWeekdays));
-  const dates = weekDates().filter((date) => {
-    const parsed = parseDateKey(date);
-    return parsed && !hidden.has(parsed.getDay());
-  });
+  const dates = weekDates().filter((date) => dateIsShownOnSchedule(date));
   return dates.length ? dates : weekDates();
+}
+
+function scheduleWindowBufferDays() {
+  return scheduleDayCount() * 2;
+}
+
+function resetGanttWeekLoadedRange() {
+  ganttWeekLoadedStart = null;
+  ganttWeekLoadedEnd = null;
+}
+
+function ensureGanttWeekLoadedRange(options = {}) {
+  const start = currentScheduleWindowStartKey();
+  const windowEnd = addDateKeys(start, scheduleDayCount() - 1);
+  const buffer = scheduleWindowBufferDays();
+  const neededStart = addDateKeys(start, -buffer);
+  const neededEnd = addDateKeys(windowEnd, buffer);
+  if (options.reset || !isDateKey(ganttWeekLoadedStart) || !isDateKey(ganttWeekLoadedEnd)) {
+    ganttWeekLoadedStart = neededStart;
+    ganttWeekLoadedEnd = neededEnd;
+    return;
+  }
+  if (neededStart < ganttWeekLoadedStart) ganttWeekLoadedStart = neededStart;
+  if (neededEnd > ganttWeekLoadedEnd) ganttWeekLoadedEnd = neededEnd;
+}
+
+function loadedWeekDates() {
+  if (ganttFocusToday) return [todayDateKey()];
+  ensureGanttWeekLoadedRange();
+  const dates = visibleDatesBetween(ganttWeekLoadedStart, ganttWeekLoadedEnd);
+  return dates.length ? dates : visibleWeekDates();
+}
+
+function firstVisibleScheduleDate(fromKey) {
+  let cursor = isDateKey(fromKey) ? fromKey : todayDateKey();
+  for (let index = 0; index < 7; index += 1) {
+    if (dateIsShownOnSchedule(cursor)) return cursor;
+    cursor = addDateKeys(cursor, 1);
+  }
+  return fromKey;
+}
+
+function ganttWeekHeadOffset() {
+  return ganttChart?.querySelector('.gantt-week-head')?.offsetHeight || 0;
+}
+
+function ganttWeekRowScrollTop(date) {
+  const scroller = ganttWeekScroller();
+  const row = ganttChart?.querySelector(`.gantt-week-row[data-date="${date}"]`);
+  if (!scroller || !row) return 0;
+  const scrollerTop = scroller.getBoundingClientRect().top;
+  const rowTop = row.getBoundingClientRect().top;
+  return Math.max(0, scroller.scrollTop + (rowTop - scrollerTop) - ganttWeekHeadOffset());
+}
+
+function scrollGanttWeekToDate(date) {
+  const scroller = ganttWeekScroller();
+  if (!scroller || ganttFocusToday) return;
+  const top = ganttWeekRowScrollTop(firstVisibleScheduleDate(date));
+  ganttWeekLayoutLock = true;
+  scroller.scrollTop = top;
+  ganttWeekLastScrollTop = scroller.scrollTop;
+  requestAnimationFrame(() => {
+    ganttWeekLayoutLock = false;
+  });
+}
+
+function captureGanttWeekScrollAnchor() {
+  const scroller = ganttWeekScroller();
+  if (!scroller || ganttFocusToday || !isGanttWeekView()) return null;
+  const snapLine = scroller.getBoundingClientRect().top + ganttWeekHeadOffset();
+  const rows = [...ganttChart.querySelectorAll('.gantt-week-row')];
+  if (!rows.length) return { left: scroller.scrollLeft };
+  let best = rows[0];
+  let bestDist = Infinity;
+  rows.forEach((row) => {
+    const dist = Math.abs(row.getBoundingClientRect().top - snapLine);
+    if (dist < bestDist) {
+      best = row;
+      bestDist = dist;
+    }
+  });
+  return {
+    date: best.dataset.date,
+    delta: snapLine - best.getBoundingClientRect().top,
+    left: scroller.scrollLeft,
+  };
+}
+
+function restoreGanttWeekScrollAnchor(anchor) {
+  const scroller = ganttWeekScroller();
+  if (!scroller || !anchor) return;
+  ganttWeekLayoutLock = true;
+  if (anchor.date) {
+    const row = ganttChart.querySelector(`.gantt-week-row[data-date="${anchor.date}"]`);
+    if (row) {
+      const target = ganttWeekRowScrollTop(anchor.date) + (anchor.delta || 0);
+      scroller.scrollTop = Math.max(0, target);
+    }
+  }
+  if (anchor.left != null) scroller.scrollLeft = anchor.left;
+  ganttWeekLastScrollTop = scroller.scrollTop;
+  requestAnimationFrame(() => {
+    ganttWeekLayoutLock = false;
+  });
+}
+
+function layoutGanttWeekDayRows() {
+  if (!isGanttWeekView()) return;
+  const scroller = ganttWeekScroller();
+  const rows = [...(ganttChart?.querySelectorAll('.gantt-week-row') || [])];
+  if (!scroller || !rows.length) return;
+  if (ganttFocusToday) {
+    rows.forEach((row) => {
+      row.style.flex = '';
+      row.style.height = '';
+      row.style.minHeight = '';
+    });
+    return;
+  }
+  const minHeight = 64 * schedulerEditScale();
+  const available = Math.max(minHeight, scroller.clientHeight - ganttWeekHeadOffset());
+  const count = Math.max(1, visibleWeekDates().length);
+  const height = Math.max(minHeight, available / count);
+  rows.forEach((row) => {
+    row.style.flex = '0 0 auto';
+    row.style.height = `${height}px`;
+    row.style.minHeight = `${height}px`;
+  });
+}
+
+function ganttWeekTopDate() {
+  const scroller = ganttWeekScroller();
+  const rows = [...(ganttChart?.querySelectorAll('.gantt-week-row') || [])];
+  if (!scroller || !rows.length) return currentScheduleWindowStartKey();
+  const snapLine = scroller.getBoundingClientRect().top + ganttWeekHeadOffset();
+  let chosen = rows[0];
+  rows.forEach((row) => {
+    if (row.getBoundingClientRect().top <= snapLine + 2) chosen = row;
+  });
+  return chosen?.dataset.date || currentScheduleWindowStartKey();
+}
+
+function syncGanttWeekRangeFromScroll() {
+  if (!ganttWeekRange || ganttFocusToday) return;
+  ganttWeekRange.textContent = formatWeekRangeLabel(ganttWeekTopDate());
+}
+
+function maybeExtendGanttWeekBuffer() {
+  if (!isGanttWeekView() || ganttFocusToday || ganttWeekLayoutLock) return false;
+  const scroller = ganttWeekScroller();
+  if (!scroller) return false;
+  ensureGanttWeekLoadedRange();
+  const edge = Math.max(96, scroller.clientHeight * 0.65);
+  const nearTop = scroller.scrollTop < edge;
+  const nearBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < edge;
+  if (!nearTop && !nearBottom) return false;
+  const step = scheduleDayCount();
+  if (nearTop) ganttWeekLoadedStart = addDateKeys(ganttWeekLoadedStart, -step);
+  if (nearBottom) ganttWeekLoadedEnd = addDateKeys(ganttWeekLoadedEnd, step);
+  ganttWeekScrollAnchor = captureGanttWeekScrollAnchor();
+  ganttWeekJumpToWindow = false;
+  renderWeekGanttChart();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
+  return true;
+}
+
+function commitGanttWeekScrollWindow() {
+  ganttWeekDaySnapTimer = 0;
+  if (!isGanttWeekView() || ganttFocusToday || ganttWeekLayoutLock) return;
+  const date = ganttWeekTopDate();
+  if (!date || currentScheduleWindowStartKey() === date) return;
+  ganttWeekStartKey = date;
+  syncGanttWindowControls();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
+}
+
+function scheduleGanttWeekScrollCommit() {
+  if (ganttWeekDaySnapTimer) clearTimeout(ganttWeekDaySnapTimer);
+  ganttWeekDaySnapTimer = setTimeout(commitGanttWeekScrollWindow, 140);
+}
+
+function onGanttWeekScroll() {
+  updateGanttWeekFades();
+  if (!isGanttWeekView() || ganttFocusToday || ganttWeekLayoutLock) return;
+  const scroller = ganttWeekScroller();
+  if (!scroller) return;
+  const top = scroller.scrollTop;
+  if (Math.abs(top - ganttWeekLastScrollTop) < 0.5) return;
+  ganttWeekLastScrollTop = top;
+  ganttWeekScrollIntent = true;
+  syncGanttWeekRangeFromScroll();
+  maybeExtendGanttWeekBuffer();
+  scheduleGanttWeekScrollCommit();
+}
+
+function jumpGanttWeekWindow() {
+  ganttWeekJumpToWindow = true;
+  resetGanttWeekLoadedRange();
 }
 
 function getGanttTimeline() {
@@ -7749,6 +8101,8 @@ function layoutGanttWeekViewport(options = {}) {
   scroller.scrollLeft = Math.max(0, Math.min(maxScroll, next));
   ganttWeekLayoutLock = false;
   syncGanttWeekAxis(full, wide ? track : viewport);
+  layoutGanttWeekDayRows();
+  if (!ganttFocusToday && !ganttWeekScrollIntent) scrollGanttWeekToDate(currentScheduleWindowStartKey());
   updateGanttWeekFades();
   if (options.snap && windowTimeline.hasWindow && wide && scroller.scrollLeft + 1 < next) return false;
   return true;
@@ -7881,7 +8235,10 @@ function bindGanttWeekScrollIntent() {
   const scroller = ganttWeekScroller();
   if (!scroller || scroller.dataset.weekScrollBound) return;
   scroller.dataset.weekScrollBound = '1';
-  scroller.addEventListener('scroll', updateGanttWeekFades, { passive: true });
+  scroller.addEventListener('scroll', onGanttWeekScroll, { passive: true });
+  scroller.addEventListener('scrollend', () => {
+    if (!ganttWeekLayoutLock) commitGanttWeekScrollWindow();
+  });
   scroller.addEventListener('wheel', () => {
     ganttWeekScrollIntent = true;
   }, { passive: true });
@@ -7904,6 +8261,8 @@ function ensureGanttWeekResizeObserver() {
       snap,
       time: snap ? null : ganttWeekScrollTime(),
     });
+    layoutGanttWeekDayRows();
+    scrollGanttWeekToDate(currentScheduleWindowStartKey());
     if (fitted && snap) ganttWeekFittedKey = windowKey;
   });
   ganttWeekResizeObserver.observe(ganttChart);
@@ -8047,8 +8406,8 @@ function ganttSegmentsMarkup(layout, timeline, showSession) {
     const paint = ganttSegmentPaint(item.task);
     const done = item.task.completed ? 'Completed · ' : '';
     const title = showSession && session
-      ? `${done}${name} · ${session} · ${range}. Right-click to complete, change color, or delete.`
-      : `${done}${name} · ${range}. Right-click to complete, change color, or delete.`;
+      ? `${done}${name} · ${session} · ${range}. Right-click to complete, mark incomplete, change color, or delete.`
+      : `${done}${name} · ${range}. Right-click to complete, mark incomplete, change color, or delete.`;
     return `
       <div
         class="gantt-segment${caps}${paint.className}${naming ? ' gantt-segment--naming' : ''}"
@@ -9018,7 +9377,11 @@ function commitSideEventDrag(drag) {
 }
 
 function renderWeekGanttChart() {
-  const maxAllDay = visibleWeekDates().reduce((max, date) => Math.max(max, allDayEventsForDate(date).length), 0);
+  const jumpToWindow = ganttWeekJumpToWindow || ganttFocusToday;
+  const scrollAnchor = jumpToWindow ? null : (ganttWeekScrollAnchor || captureGanttWeekScrollAnchor());
+  ganttWeekScrollAnchor = null;
+  if (jumpToWindow) resetGanttWeekLoadedRange();
+  const maxAllDay = loadedWeekDates().reduce((max, date) => Math.max(max, allDayEventsForDate(date).length), 0);
   if (maxAllDay) {
     ganttChart.style.setProperty('--gantt-week-label', `calc((108px + ${maxAllDay} * 21px) * var(--edit-scale))`);
   } else {
@@ -9036,7 +9399,7 @@ function renderWeekGanttChart() {
     state.sideEvents = dedupedSideEvents;
     persist({ skipUndoCheckpoint: true, skipBackupRotation: true });
   }
-  const rows = visibleWeekDates().map((date) => {
+  const rows = loadedWeekDates().map((date) => {
     const layout = layoutForEntries(weekEntriesOnDate(date), timeline);
     const label = formatWeekdayLabel(date);
     const todayClass = date === today ? ' gantt-week-row--today' : '';
@@ -9096,6 +9459,13 @@ function renderWeekGanttChart() {
     time: preserveTime,
     windowKey,
   });
+  layoutGanttWeekDayRows();
+  if (jumpToWindow) {
+    scrollGanttWeekToDate(currentScheduleWindowStartKey());
+    ganttWeekJumpToWindow = false;
+  } else {
+    restoreGanttWeekScrollAnchor(scrollAnchor);
+  }
   ensureGanttWeekResizeObserver();
 }
 
@@ -9136,7 +9506,7 @@ function renderGanttChart() {
         data-index="${index}"
         data-task-index="${item.index}"
         style="left:${(item.offset / span) * 100}%;width:${(item.dur / span) * 100}%;${paint.style}"
-        title="${escapeHtml(naming ? 'Task name' : `${done}${name} · ${range}. Right-click to complete, change color, or delete.`)}"
+        title="${escapeHtml(naming ? 'Task name' : `${done}${name} · ${range}. Right-click to complete, mark incomplete, change color, or delete.`)}"
       >
         ${ganttSegmentNameHtml(item.task, item.index)}
       </div>
@@ -9176,7 +9546,7 @@ function renderGanttChart() {
   });
 
   const colorNote = layout.length ? ' Right-click a task to complete it, change its color, or delete it.' : '';
-  const hint = `<p class="gantt-hint">Click or drag empty space to add a task. Double-click a task to rename it. Drop one task on another to swap. Drag a dot to change its length.${colorNote}</p>`;
+  const hint = `<p class="gantt-hint">Click or drag empty space to add a task. Double-click a task to rename it. Drop one task on another to swap. Drag a dot to change its length. Hold Option and drag a task to duplicate it.${colorNote}</p>`;
   const dayScrollRatio = ganttDayScrollRatio();
 
   ganttChart.innerHTML = `
@@ -9311,8 +9681,20 @@ function syncGanttToolbar() {
   ganttWeekSettings?.classList.toggle('hidden', !available);
   ganttWeekFocusBtn?.setAttribute('aria-pressed', ganttFocusToday ? 'true' : 'false');
   if (week && ganttWeekRange) {
-    ganttWeekRange.textContent = formatWeekRangeLabel(ganttWeekStartKey || weekStartDateKey(todayDateKey()));
+    ganttWeekRange.textContent = formatWeekRangeLabel(currentScheduleWindowStartKey());
   }
+  syncGanttWeekNavLabels();
+}
+
+function syncGanttWeekNavLabels() {
+  const weekAligned = scheduleWindowUsesWeekStart();
+  if (ganttWeekTodayBtn) ganttWeekTodayBtn.textContent = weekAligned ? 'This week' : 'Today';
+  const prevLabel = weekAligned ? 'Previous week' : 'Previous days';
+  const nextLabel = weekAligned ? 'Next week' : 'Next days';
+  ganttWeekPrevBtn?.setAttribute('aria-label', prevLabel);
+  ganttWeekPrevBtn?.setAttribute('title', prevLabel);
+  ganttWeekNextBtn?.setAttribute('aria-label', nextLabel);
+  ganttWeekNextBtn?.setAttribute('title', nextLabel);
 }
 
 function syncWeekWindowFields() {
@@ -9339,6 +9721,13 @@ function renderWeekSettings() {
   if (!ganttWeekStartDays || !ganttWeekShowDays) return;
   const start = normalizeWeekStartsOn(state.weekStartsOn);
   const hidden = new Set(normalizeHiddenWeekdays(state.hiddenWeekdays));
+  const dayCount = scheduleDayCount();
+  ganttWeekStartSetting?.classList.toggle('hidden', !scheduleWindowUsesWeekStart());
+  if (ganttWeekDayCount) {
+    ganttWeekDayCount.innerHTML = [3, 7, 10].map((count) => `
+      <button type="button" class="gantt-week-day-btn" role="radio" data-schedule-days="${count}" aria-checked="${count === dayCount ? 'true' : 'false'}">${count}</button>
+    `).join('');
+  }
   ganttWeekStartDays.innerHTML = WEEKDAY_LABELS.map((label, day) => `
     <button type="button" class="gantt-week-day-btn" role="radio" data-week-start="${day}" aria-checked="${day === start ? 'true' : 'false'}">${label}</button>
   `).join('');
@@ -9350,12 +9739,33 @@ function renderWeekSettings() {
 function setWeekStartsOn(day) {
   const next = normalizeWeekStartsOn(day);
   if (next === normalizeWeekStartsOn(state.weekStartsOn)) return;
-  const anchor = addDateKeys(ganttWeekStartKey || weekStartDateKey(todayDateKey()), 3);
   state.weekStartsOn = next;
-  ganttWeekStartKey = weekStartDateKey(anchor);
+  if (scheduleWindowUsesWeekStart()) {
+    const anchor = addDateKeys(currentScheduleWindowStartKey(), 3);
+    ganttWeekStartKey = weekStartDateKey(anchor);
+  }
   persist({ skipUndoCheckpoint: true });
   renderWeekSettings();
   syncGanttWindowControls();
+  jumpGanttWeekWindow();
+  renderGanttChart();
+  if (calendarWeekNeedsSync()) requestCalendarSync();
+}
+
+function setScheduleDayCount(count) {
+  const next = normalizeScheduleDayCount(count);
+  if (next === scheduleDayCount()) return;
+  const currentStart = currentScheduleWindowStartKey();
+  const currentDates = weekDates();
+  const today = todayDateKey();
+  state.scheduleDayCount = next;
+  if (next === 7) ganttWeekStartKey = weekStartDateKey(currentStart);
+  else if (currentDates.includes(today)) ganttWeekStartKey = today;
+  else ganttWeekStartKey = currentStart;
+  persist({ skipUndoCheckpoint: true });
+  renderWeekSettings();
+  syncGanttWindowControls();
+  jumpGanttWeekWindow();
   renderGanttChart();
   if (calendarWeekNeedsSync()) requestCalendarSync();
 }
@@ -9370,6 +9780,7 @@ function toggleHiddenWeekday(day) {
   persist({ skipUndoCheckpoint: true });
   renderWeekSettings();
   syncGanttWindowControls();
+  jumpGanttWeekWindow();
   renderGanttChart();
 }
 
@@ -9635,7 +10046,8 @@ function openGanttChart(kind, sessionId, options = {}) {
   const openWeek = kind !== 'quickStart' && !sprintSchedulerOpen;
   ganttTarget = { kind, sessionId };
   ganttView = openWeek ? 'week' : 'day';
-  ganttWeekStartKey = weekStartDateKey(focusDate);
+  ganttWeekStartKey = scheduleWindowStartForDate(focusDate);
+  jumpGanttWeekWindow();
   const changed = syncGanttChain();
   syncGanttTitle();
   syncGanttWindowControls();
@@ -9661,7 +10073,7 @@ function closeGanttChart(options = {}) {
   const returnToSprint = options.skipSprintReturn !== true
     && !fromQuickStart
     && sprintSchedulerOpen
-    && isDesignSprintFocus();
+    && state.mode === 'focus';
   ganttCreateDraft = null;
   ganttRenameTaskIndex = null;
   sideEventDraft = null;
@@ -9745,9 +10157,13 @@ function finishGanttEdit(changed, options = {}) {
   }
   if (ganttTarget?.kind !== 'planned' || isGanttWeekView()) syncFreeTimeTasks();
   sortBraindumpSchedule();
+  if (sprintSchedulerOpen && state.mode === 'focus') {
+    syncTodayScheduleIntoQueue({ force: true });
+  }
   persist(options.schedulerDrop ? { schedulerDrop: true } : undefined);
   renderGanttChart();
   if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
+  else if (sprintSchedulerOpen && state.mode === 'focus') renderFocusView();
   renderEditView();
 }
 
@@ -9809,7 +10225,10 @@ function scheduleTasksAtNow(items) {
   });
   const placed = weekEntriesOnDate(date).map((entry) => entry.task);
   assignGanttColors(placed.filter((task) => taskOffsetOnTimeline(task, timeline) != null));
-  if (!weekDates().includes(date)) ganttWeekStartKey = weekStartDateKey(date);
+  if (!loadedWeekDates().includes(date) && !weekDates().includes(date)) {
+    ganttWeekStartKey = scheduleWindowStartForDate(date);
+    jumpGanttWeekWindow();
+  }
   finishGanttEdit(true);
   if (calendarWeekNeedsSync()) requestCalendarSync();
 }
@@ -9906,6 +10325,10 @@ function paintGanttCreateGhost() {
 function paintFreeGanttDrag() {
   const drag = ganttDrag;
   if (!drag?.free || !ganttChart || drag.mode === 'create') return;
+  if (drag.duplicate) {
+    paintGanttDuplicateDrag();
+    return;
+  }
   const timeline = drag.timeline || getGanttTimeline();
   const span = drag.span || timeline.span;
   const placed = new Map((drag.placements || []).map((place) => [place.index, place]));
@@ -10105,6 +10528,9 @@ function resolveGanttMoveIntoNext(layout, taskIndex, desiredStart, span) {
 
 function onFreeGanttPointerMove(e) {
   const drag = ganttDrag;
+  if (!drag.moved && (Math.abs(e.clientX - drag.startX) > 4 || Math.abs(e.clientY - (drag.startY ?? e.clientY)) > 4)) {
+    drag.moved = true;
+  }
   if (drag.week && drag.mode === 'move') {
     const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('.gantt-week-row');
     const date = row?.dataset.date;
@@ -10120,37 +10546,46 @@ function onFreeGanttPointerMove(e) {
         const snap = ganttSnapSize(drag.span);
         const desired = Math.round(laneMinuteFromClientX(e.clientX, rect, drag.span) / snap) * snap;
         const dur = snappedGanttDuration(drag.originDur, drag.span);
-        drag.next = nearestGapPlacement(desired, dur, drag.intervals || [], drag.span)
-          || { start: Math.max(0, Math.min(desired, Math.max(0, drag.span - snap))), dur: Math.min(dur, drag.span) };
+        if (drag.duplicate) {
+          drag.next = nearestGapPlacement(desired, dur, drag.intervals || [], drag.span);
+        } else {
+          drag.next = nearestGapPlacement(desired, dur, drag.intervals || [], drag.span)
+            || { start: Math.max(0, Math.min(desired, Math.max(0, drag.span - snap))), dur: Math.min(dur, drag.span) };
+        }
       }
-      paintWeekMoveGhost();
+      if (drag.duplicate) paintGanttDuplicateDrag();
+      else paintWeekMoveGhost();
       return;
     }
   }
   const dxMin = ((e.clientX - drag.startX) / drag.trackWidth) * drag.span;
   const snap = ganttSnapSize(drag.span);
   if (drag.mode === 'move') {
-    const swapIndex = ganttSwapTargetAt(e, drag.taskIndex);
-    drag.swapIndex = swapIndex;
-    paintGanttSwapTarget(swapIndex);
-    drag.placements = null;
-    if (swapIndex != null) {
-      drag.next = { start: drag.originStart, dur: drag.originDur };
+    if (drag.duplicate) {
+      placeGanttDuplicateNext(drag, drag.originStart + dxMin);
     } else {
-      const pushed = resolveGanttMoveIntoNext(
-        drag.layout,
-        drag.taskIndex,
-        drag.originStart + dxMin,
-        drag.span,
-      );
-      if (pushed) {
-        drag.placements = pushed.placements;
-        drag.next = { start: pushed.start, dur: pushed.dur };
+      const swapIndex = ganttSwapTargetAt(e, drag.taskIndex);
+      drag.swapIndex = swapIndex;
+      paintGanttSwapTarget(swapIndex);
+      drag.placements = null;
+      if (swapIndex != null) {
+        drag.next = { start: drag.originStart, dur: drag.originDur };
       } else {
-        const start = placeFreeDayStart(drag.originStart + dxMin, drag.originDur, drag.intervals, drag.span);
-        drag.next = start == null
-          ? { start: drag.originStart, dur: drag.originDur }
-          : { start, dur: drag.originDur };
+        const pushed = resolveGanttMoveIntoNext(
+          drag.layout,
+          drag.taskIndex,
+          drag.originStart + dxMin,
+          drag.span,
+        );
+        if (pushed) {
+          drag.placements = pushed.placements;
+          drag.next = { start: pushed.start, dur: pushed.dur };
+        } else {
+          const start = placeFreeDayStart(drag.originStart + dxMin, drag.originDur, drag.intervals, drag.span);
+          drag.next = start == null
+            ? { start: drag.originStart, dur: drag.originDur }
+            : { start, dur: drag.originDur };
+        }
       }
     }
   } else if (drag.mode === 'resize-end') {
@@ -10228,6 +10663,7 @@ function endGanttDrag() {
   ganttChart?.querySelectorAll('.gantt-segment--swap-target, .gantt-segment--lifting').forEach((el) => {
     el.classList.remove('gantt-segment--swap-target', 'gantt-segment--lifting');
   });
+  ganttChart?.classList.remove('gantt-chart--duplicating');
   ganttDrag = null;
 }
 
@@ -10435,6 +10871,14 @@ function onGanttPointerUp(e) {
     scheduleGanttSegmentDetail(drag.taskIndex);
     return;
   }
+  if (drag.duplicate) {
+    if (!drag.moved) {
+      drag.moved = Math.abs(e.clientX - drag.startX) > 4
+        || Math.abs(e.clientY - (drag.startY ?? e.clientY)) > 4;
+    }
+    void commitGanttDuplicateDrag(drag);
+    return;
+  }
   if (drag.week && drag.mode === 'move' && drag.date && drag.date !== drag.originDate) {
     finishGanttEdit(commitWeekMove(drag), { schedulerDrop: true });
     return;
@@ -10506,15 +10950,20 @@ function onFreeGanttPointerDown(e) {
   const rect = ctx.lane.getBoundingClientRect();
   const timeline = ctx.timeline;
   if (joint) joint.classList.add('gantt-joint--active');
+  const duplicate = !joint && ganttOptionHeld(e);
+  const occupiedIntervals = freeDayIntervals(layout, duplicate ? null : taskIndex);
+  if (duplicate) ganttChart.classList.add('gantt-chart--duplicating');
   ganttDrag = {
     free: true,
+    duplicate,
+    moved: false,
     mode: joint ? (joint.dataset.joint === 'start' ? 'resize-start' : 'resize-end') : 'move',
     taskIndex,
     task: item.task,
     originStart: item.offset,
     originDur: item.dur,
     originClock: item.task.windowStartMinutes,
-    intervals: freeDayIntervals(layout, taskIndex),
+    intervals: occupiedIntervals,
     layout: layout.map((entry) => ({
       index: entry.index,
       offset: entry.offset,
@@ -10527,7 +10976,7 @@ function onFreeGanttPointerDown(e) {
     originDate: ctx.date,
     originTimeline: timeline,
     originSpan: timeline.span,
-    originIntervals: freeDayIntervals(layout, taskIndex),
+    originIntervals: occupiedIntervals,
     originLane: ctx.lane,
     originRoot: ctx.root,
     originTrackWidth: Math.max(1, rect.width),
@@ -10542,7 +10991,7 @@ function onFreeGanttPointerDown(e) {
     placements: null,
     swapIndex: null,
   };
-  if (!joint) paintFreeGanttDrag();
+  if (!joint && !duplicate) paintFreeGanttDrag();
   document.addEventListener('pointermove', onGanttPointerMove);
   document.addEventListener('pointerup', onGanttPointerUp);
 }
@@ -11057,6 +11506,7 @@ function ganttColorMenuAction(className, dataAttr, label, icon) {
 
 const GANTT_COLOR_MENU_ICONS = {
   complete: '<svg class="gantt-color-menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  incomplete: '<svg class="gantt-color-menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>',
   return: '<svg class="gantt-color-menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
   delete: '<svg class="gantt-color-menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
 };
@@ -11066,9 +11516,11 @@ function showGanttColorMenu(taskIndex, x, y) {
   if (!entry || !ganttColorMenu) return;
   ganttColorTaskIndex = taskIndex;
   const current = entry.task.ganttColorCustom ? normalizeGanttColor(entry.task.ganttColor) : null;
-  const completeAction = entry.task.completed || entry.task.freeTime || entry.store === 'quickStart'
+  const completeAction = entry.task.freeTime || entry.store === 'quickStart'
     ? ''
-    : ganttColorMenuAction('gantt-color-menu-complete', 'data-gantt-complete', 'Complete task', GANTT_COLOR_MENU_ICONS.complete);
+    : entry.task.completed
+      ? ganttColorMenuAction('gantt-color-menu-complete', 'data-gantt-incomplete', 'Mark incomplete', GANTT_COLOR_MENU_ICONS.incomplete)
+      : ganttColorMenuAction('gantt-color-menu-complete', 'data-gantt-complete', 'Complete task', GANTT_COLOR_MENU_ICONS.complete);
   const returnAction = ganttTaskCanReturn(entry)
     ? ganttColorMenuAction('gantt-color-menu-return', 'data-gantt-return', 'Move back to session', GANTT_COLOR_MENU_ICONS.return)
     : '';
@@ -11145,6 +11597,11 @@ function onGanttColorMenuClick(e) {
     completeGanttTask();
     return;
   }
+  if (e.target.closest('[data-gantt-incomplete]')) {
+    e.stopPropagation();
+    uncompleteGanttTask();
+    return;
+  }
   if (e.target.closest('[data-gantt-return]')) {
     e.stopPropagation();
     returnGanttTaskToSession();
@@ -11200,6 +11657,7 @@ function refreshAfterGanttTaskChange() {
   persist();
   renderGanttChart();
   if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
+  else if (sprintSchedulerOpen && state.mode === 'focus') renderFocusView();
   else renderEditView();
 }
 
@@ -11290,6 +11748,26 @@ function completeGanttTask() {
   renderFocusView();
 }
 
+function uncompleteGanttTask() {
+  const entry = ganttEntryByIndex(ganttColorTaskIndex);
+  hideGanttColorMenu();
+  if (!entry || entry.task.freeTime || !entry.task.completed || entry.store === 'quickStart') return;
+  const task = entry.task;
+  if (entry.store === 'queue') {
+    const index = state.sessionTasks.indexOf(task);
+    if (index < 0) return;
+    if (!applyUncompleteTask('session', index)) return;
+  } else {
+    const tasks = ganttTasksForEntry(entry);
+    const index = tasks ? tasks.indexOf(task) : -1;
+    if (index < 0) return;
+    if (!applyUncompleteTask(listIdForSession(entry.sessionId), index)) return;
+  }
+  persist();
+  refreshAfterGanttTaskChange();
+  if (state.mode === 'edit') renderEditView();
+}
+
 function onGanttColorMenuDismiss(e) {
   if (ganttSideMenu && !ganttSideMenu.classList.contains('hidden') && !ganttSideMenu.contains(e.target)) {
     if (!e.target.closest('#gantt-custom-color')) hideSideEventMenu();
@@ -11349,6 +11827,10 @@ function nearestGapPlacement(desired, dur, intervals, span) {
   return best;
 }
 
+function ganttOptionHeld(event) {
+  return !!(event?.altKey || event?.getModifierState?.('Alt'));
+}
+
 function paintWeekMoveGhost() {
   const drag = ganttDrag;
   const lane = drag?.laneFill;
@@ -11363,13 +11845,18 @@ function paintWeekMoveGhost() {
     lane.appendChild(ghost);
   }
   const color = taskScheduleColor(drag.task, drag.date);
-  const completed = !!drag.task?.completed;
+  const duplicate = !!drag.duplicate;
+  const completed = !duplicate && !!drag.task?.completed;
+  ghost.classList.toggle('gantt-move-ghost--duplicate', duplicate);
   ghost.classList.toggle('gantt-move-ghost--completed', completed);
-  ghost.classList.toggle('gantt-move-ghost--on-dark', !completed && ganttFillNeedsLightText(color));
+  ghost.classList.toggle('gantt-move-ghost--on-dark', !duplicate && !completed && ganttFillNeedsLightText(color));
   ghost.style.left = `${(drag.next.start / drag.span) * 100}%`;
   ghost.style.width = `${(drag.next.dur / drag.span) * 100}%`;
-  if (completed) {
-    ghost.style.setProperty('--gantt-fill', color);
+  ghost.style.setProperty('--gantt-fill', color);
+  if (duplicate) {
+    ghost.style.background = '';
+    ghost.textContent = drag.task?.text || 'Task';
+  } else if (completed) {
     ghost.style.background = '';
     ghost.textContent = `✓ ${drag.task?.text || 'Task'}`;
   } else {
@@ -11377,6 +11864,35 @@ function paintWeekMoveGhost() {
     ghost.style.background = color;
     ghost.textContent = drag.task?.text || 'Task';
   }
+}
+
+function paintGanttDuplicateDrag() {
+  const drag = ganttDrag;
+  if (!drag?.duplicate) return;
+  if (!drag.next) {
+    ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => ghost.remove());
+    clearGanttTimeGuides();
+    return;
+  }
+  paintWeekMoveGhost();
+  const timeline = drag.timeline || getGanttTimeline();
+  const span = drag.span || timeline.span;
+  syncGanttTimeGuides(
+    drag.next.start,
+    drag.next.dur,
+    span,
+    formatClockMinutes(timelineClock(timeline, drag.next.start)),
+    formatClockMinutes(timelineClock(timeline, drag.next.start + drag.next.dur)),
+  );
+}
+
+function placeGanttDuplicateNext(drag, desired) {
+  const dur = snappedGanttDuration(drag.originDur, drag.span);
+  const start = placeFreeDayStart(desired, dur, drag.intervals || [], drag.span);
+  drag.next = start == null ? null : { start, dur };
+  drag.swapIndex = null;
+  drag.placements = null;
+  paintGanttSwapTarget(null);
 }
 
 function adoptWeekDragRow(drag, row) {
@@ -11395,8 +11911,10 @@ function adoptWeekDragRow(drag, row) {
   drag.laneFill = lane;
   drag.root = row;
   drag.trackWidth = Math.max(1, rect.width);
-  ganttChart?.querySelector(`.gantt-segment[data-task-index="${drag.taskIndex}"]`)
-    ?.classList.add('gantt-segment--lifting');
+  if (!drag.duplicate) {
+    ganttChart?.querySelector(`.gantt-segment[data-task-index="${drag.taskIndex}"]`)
+      ?.classList.add('gantt-segment--lifting');
+  }
 }
 
 function restoreGanttDragRow(drag) {
@@ -11498,9 +12016,33 @@ function schedulerPlacementMembership(task) {
   return null;
 }
 
+function noteSchedulerDuplicate(task) {
+  if (!task || state.mode === 'edit') return;
+  schedulerPlacementUndo.push({
+    duplicate: true,
+    task,
+    membership: schedulerPlacementMembership(task),
+  });
+}
+
 function restoreSchedulerPlacement(entry) {
   const task = entry?.task;
   if (!task) return;
+  if (entry.duplicate) {
+    const membership = schedulerPlacementMembership(task) || entry.membership;
+    if (membership?.store === 'planned') {
+      const session = getPlannedSession(membership.sessionId);
+      const index = session?.tasks.indexOf(task) ?? -1;
+      if (index >= 0) session.tasks.splice(index, 1);
+    } else if (membership?.store === 'queue') {
+      const index = state.sessionTasks.indexOf(task);
+      if (index >= 0) state.sessionTasks.splice(index, 1);
+    } else if (quickStartSchedulerDraft?.tasks) {
+      const index = quickStartSchedulerDraft.tasks.indexOf(task);
+      if (index >= 0) quickStartSchedulerDraft.tasks.splice(index, 1);
+    }
+    return;
+  }
   const membership = entry.membership;
   const current = schedulerPlacementMembership(task);
   const samePlace = !!current && !!membership
@@ -11529,6 +12071,73 @@ function restoreSchedulerPlacement(entry) {
   task.scheduledDate = entry.scheduledDate ?? null;
   task.windowStartMinutes = entry.windowStartMinutes ?? null;
   task.limitMs = entry.limitMs ?? null;
+}
+
+function cloneScheduledTaskDuplicate(source, entry) {
+  const queue = entry?.store === 'queue';
+  const copy = withoutCompletionFields(queue
+    ? normalizeSessionTask({
+      ...source,
+      createdAt: Date.now(),
+      elapsedMs: 0,
+      skipped: false,
+    })
+    : normalizeBraindumpTask({ ...source, createdAt: Date.now() }));
+  const subtasks = copyTemplateSubtasks(source?.subtasks);
+  if (subtasks.length) copy.subtasks = subtasks;
+  else delete copy.subtasks;
+  return copy;
+}
+
+function insertDuplicatedGanttTask(sourceTask, copy, entry) {
+  const tasks = entry ? ganttTasksForEntry(entry) : null;
+  if (!tasks || !copy) return null;
+  let stored = copy;
+  if (entry.store === 'queue' && !copy.sourceSessionId && sourceTask?.sourceSessionId) {
+    stored = toSessionTaskFromBraindump(copy, {
+      sourceSessionId: sourceTask.sourceSessionId,
+      sourceSessionName: sourceTask.sourceSessionName || 'Session',
+    });
+  }
+  const index = tasks.indexOf(sourceTask);
+  if (index < 0) tasks.push(stored);
+  else tasks.splice(index + 1, 0, stored);
+  return stored;
+}
+
+async function commitGanttDuplicateDrag(drag) {
+  if (!drag?.moved || !drag.task || !drag.next || !drag.date) {
+    finishGanttEdit(false);
+    return;
+  }
+  const entry = ganttEntryByIndex(drag.taskIndex)
+    || getGanttEntries().find((item) => item.task === drag.task);
+  if (!entry) {
+    finishGanttEdit(false);
+    return;
+  }
+  const timeline = drag.timeline || (drag.week ? timelineForDate(drag.date) : getGanttTimeline());
+  const copy = cloneScheduledTaskDuplicate(drag.task, entry);
+  copy.scheduledDate = drag.date;
+  copy.windowStartMinutes = timelineClock(timeline, drag.next.start);
+  copy.limitMs = Math.max(1, drag.next.dur) * 60000;
+  if (copy.attachments?.length) {
+    try {
+      const result = await window.slashIt.copyTaskAttachments(copy.attachments);
+      if (result?.attachments?.length) copy.attachments = result.attachments;
+      else delete copy.attachments;
+    } catch (err) {
+      console.error('Duplicate attachment copy failed:', err);
+      delete copy.attachments;
+    }
+  }
+  const stored = insertDuplicatedGanttTask(drag.task, copy, entry);
+  if (!stored) {
+    finishGanttEdit(false);
+    return;
+  }
+  noteSchedulerDuplicate(stored);
+  finishGanttEdit(true, { schedulerDrop: true });
 }
 
 function commitWeekMove(drag) {
@@ -11703,7 +12312,8 @@ function showGanttWeek() {
   ganttRenameTaskIndex = null;
   endGanttDrag();
   ganttView = 'week';
-  if (!ganttWeekStartKey) ganttWeekStartKey = weekStartDateKey(todayDateKey());
+  if (!ganttWeekStartKey) ganttWeekStartKey = scheduleWindowStartForDate(todayDateKey());
+  jumpGanttWeekWindow();
   const changed = syncGanttChain();
   syncGanttTitle();
   syncGanttWindowControls();
@@ -11716,7 +12326,8 @@ function showGanttWeek() {
 
 function shiftGanttWeek(days) {
   ganttFocusToday = false;
-  ganttWeekStartKey = addDateKeys(ganttWeekStartKey || weekStartDateKey(todayDateKey()), days);
+  ganttWeekStartKey = addDateKeys(currentScheduleWindowStartKey(), days);
+  jumpGanttWeekWindow();
   syncGanttWindowControls();
   renderGanttChart();
   if (calendarWeekNeedsSync()) requestCalendarSync();
@@ -11724,7 +12335,8 @@ function shiftGanttWeek(days) {
 
 function showGanttThisWeek() {
   ganttFocusToday = false;
-  ganttWeekStartKey = weekStartDateKey(todayDateKey());
+  ganttWeekStartKey = scheduleWindowStartForDate(todayDateKey());
+  jumpGanttWeekWindow();
   syncGanttWindowControls();
   renderGanttChart();
   if (calendarWeekNeedsSync()) requestCalendarSync();
@@ -11733,7 +12345,8 @@ function showGanttThisWeek() {
 function toggleGanttFocusToday() {
   if (!isGanttWeekView()) return;
   ganttFocusToday = !ganttFocusToday;
-  if (ganttFocusToday) ganttWeekStartKey = weekStartDateKey(todayDateKey());
+  if (ganttFocusToday) ganttWeekStartKey = scheduleWindowStartForDate(todayDateKey());
+  jumpGanttWeekWindow();
   syncGanttWindowControls();
   renderGanttChart();
   if (calendarWeekNeedsSync()) requestCalendarSync();
@@ -11756,11 +12369,205 @@ function parkQueueTask(task) {
   session.tasks.push(toBraindumpTaskFromSession(task));
 }
 
+function braindumpTaskFromQueueReturn(task) {
+  const moved = toBraindumpTaskFromSession(task);
+  if (
+    isLabsFeatureEnabled('scheduler')
+    && !task?.completed
+    && taskScheduledOnDate(task, todayDateKey())
+  ) {
+    clearTaskSchedule(moved);
+  }
+  return moved;
+}
+
 function retainCompletedSchedule(tasks, alreadyArchived = false) {
   (tasks || []).forEach((task) => {
     if (!task?.completed || task.freeTime || !taskIsScheduled(task)) return;
     if (alreadyArchived) task.historyRecorded = true;
     parkQueueTask(task);
+  });
+}
+
+let syncingTodaySchedule = false;
+let todayScheduleSyncTimer = null;
+let lastTodayScheduleSyncDate = null;
+
+function queueHasQuickStartTasks() {
+  return state.sessionTasks.some((task) => (task?.sourceSessionId || '') === QUICK_START_SESSION_ID);
+}
+
+function taskScheduledForToday(task) {
+  return !!(task && !task.completed && !task.freeTime && taskScheduledOnDate(task, todayDateKey()));
+}
+
+function parkIncompleteQueueTasks() {
+  ensureBraindumpSession();
+  const kept = [];
+  let changed = false;
+  state.sessionTasks.forEach((task) => {
+    if (!task) return;
+    if (task.completed) {
+      kept.push(task);
+      return;
+    }
+    if (task.freeTime) {
+      changed = true;
+      return;
+    }
+    parkQueueTask(task);
+    changed = true;
+  });
+  if (kept.length !== state.sessionTasks.length) {
+    state.sessionTasks = kept;
+    changed = true;
+  }
+  if (state.currentIndex >= state.sessionTasks.length) {
+    state.currentIndex = Math.max(0, state.sessionTasks.length - 1);
+  }
+  return changed;
+}
+
+function parkQuickStartQueueTasks() {
+  if (!queueHasQuickStartTasks()) return false;
+  ensureBraindumpSession();
+  const kept = [];
+  let changed = false;
+  state.sessionTasks.forEach((task) => {
+    if (!task) return;
+    if ((task.sourceSessionId || '') !== QUICK_START_SESSION_ID) {
+      kept.push(task);
+      return;
+    }
+    changed = true;
+    if (task.freeTime && !task.completed) return;
+    if (task.completed) {
+      if (taskIsScheduled(task)) parkQueueTask(task);
+      return;
+    }
+    parkQueueTask(task);
+  });
+  if (changed) {
+    state.sessionTasks = kept;
+    if (state.currentIndex >= state.sessionTasks.length) {
+      state.currentIndex = Math.max(0, state.sessionTasks.length - 1);
+    }
+  }
+  return changed;
+}
+
+function reorderQueueForTodaySchedule() {
+  const today = todayDateKey();
+  const scheduled = [];
+  const manual = [];
+  const completed = [];
+  const free = [];
+  state.sessionTasks.forEach((task) => {
+    if (!task) return;
+    if (task.freeTime) free.push(task);
+    else if (task.completed) completed.push(task);
+    else if (taskScheduledOnDate(task, today)) scheduled.push(task);
+    else manual.push(task);
+  });
+  scheduled.sort((a, b) => (
+    (a.windowStartMinutes ?? 0) - (b.windowStartMinutes ?? 0)
+    || (a.createdAt ?? 0) - (b.createdAt ?? 0)
+  ));
+  const next = [...scheduled, ...manual, ...free, ...completed];
+  const same = next.length === state.sessionTasks.length
+    && next.every((task, index) => task === state.sessionTasks[index]);
+  if (same) return false;
+  const focused = state.sessionTasks[state.focusTaskIndex] || null;
+  state.sessionTasks = next;
+  if (focused && next.includes(focused)) state.focusTaskIndex = next.indexOf(focused);
+  if (state.currentIndex >= state.sessionTasks.length) {
+    state.currentIndex = Math.max(0, state.sessionTasks.length - 1);
+  }
+  return true;
+}
+
+function syncTodayScheduleIntoQueue({ force = false } = {}) {
+  if (syncingTodaySchedule) return false;
+  if (!isLabsFeatureEnabled('scheduler')) return false;
+  if (!force && state.mode === 'focus') return false;
+  if (queueHasQuickStartTasks()) return false;
+
+  syncingTodaySchedule = true;
+  try {
+    const today = todayDateKey();
+    lastTodayScheduleSyncDate = today;
+    let changed = false;
+    ensureBraindumpSession();
+
+    const kept = [];
+    state.sessionTasks.forEach((task) => {
+      if (!task) return;
+      if (task.freeTime || task.completed || !taskIsScheduled(task)) {
+        kept.push(task);
+        return;
+      }
+      const date = isDateKey(task.scheduledDate) ? task.scheduledDate : today;
+      if (date === today) {
+        kept.push(task);
+        return;
+      }
+      parkQueueTask(task);
+      changed = true;
+    });
+    if (kept.length !== state.sessionTasks.length) state.sessionTasks = kept;
+
+    const pulled = [];
+    state.plannedSessions.forEach((session) => {
+      if (!session?.tasks) return;
+      const remaining = [];
+      session.tasks.forEach((task) => {
+        if (taskScheduledForToday(task)) {
+          pulled.push(toSessionTaskFromBraindump(task, getSourceMetaFromSession(session)));
+          changed = true;
+          return;
+        }
+        remaining.push(task);
+      });
+      session.tasks = remaining;
+    });
+    if (pulled.length) {
+      const insertAt = getSessionActiveInsertIndex();
+      state.sessionTasks.splice(insertAt, 0, ...pulled);
+    }
+
+    if (reorderQueueForTodaySchedule()) changed = true;
+    return changed;
+  } finally {
+    syncingTodaySchedule = false;
+  }
+}
+
+function restoreTodayScheduleAfterQuickStart() {
+  const parked = parkQuickStartQueueTasks();
+  const synced = syncTodayScheduleIntoQueue({ force: true });
+  return parked || synced;
+}
+
+function checkTodayScheduleRollover() {
+  const today = todayDateKey();
+  if (lastTodayScheduleSyncDate === today) return;
+  if (state.mode !== 'edit') return;
+  const restored = restoreTodayScheduleAfterQuickStart();
+  const synced = restored || syncTodayScheduleIntoQueue();
+  if (!synced) {
+    lastTodayScheduleSyncDate = today;
+    return;
+  }
+  persist({ skipUndoCheckpoint: true });
+  renderEditView();
+}
+
+function startTodayScheduleSyncWatch() {
+  if (todayScheduleSyncTimer) return;
+  lastTodayScheduleSyncDate = todayDateKey();
+  todayScheduleSyncTimer = setInterval(checkTodayScheduleRollover, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkTodayScheduleRollover();
   });
 }
 
@@ -11970,14 +12777,19 @@ function renderCalendarsModal() {
 
 function visibleCalendarRange() {
   if (!ganttTarget || !isGanttWeekView()) return {};
-  const dates = weekDates();
-  return { visibleStart: dates[0], visibleEnd: dates[dates.length - 1] };
+  if (ganttFocusToday) {
+    const today = todayDateKey();
+    return { visibleStart: today, visibleEnd: today };
+  }
+  ensureGanttWeekLoadedRange();
+  return { visibleStart: ganttWeekLoadedStart, visibleEnd: ganttWeekLoadedEnd };
 }
 
 function calendarWeekNeedsSync() {
   if (!calendarRange.start || !calendarRange.end) return true;
-  const dates = weekDates();
-  return dates[0] < calendarRange.start || dates[dates.length - 1] > calendarRange.end;
+  const range = visibleCalendarRange();
+  if (!range.visibleStart || !range.visibleEnd) return true;
+  return range.visibleStart < calendarRange.start || range.visibleEnd > calendarRange.end;
 }
 
 function applyCalendarSync(payload) {
@@ -12101,11 +12913,16 @@ function setupGanttInteractions() {
   document.addEventListener('click', onWorkspaceTabClick);
   ganttViewDayBtn?.addEventListener('click', showGanttDay);
   ganttViewWeekBtn?.addEventListener('click', showGanttWeek);
-  ganttWeekPrevBtn?.addEventListener('click', () => shiftGanttWeek(-7));
-  ganttWeekNextBtn?.addEventListener('click', () => shiftGanttWeek(7));
+  ganttWeekPrevBtn?.addEventListener('click', () => shiftGanttWeek(-scheduleDayCount()));
+  ganttWeekNextBtn?.addEventListener('click', () => shiftGanttWeek(scheduleDayCount()));
   ganttWeekTodayBtn?.addEventListener('click', showGanttThisWeek);
   ganttWeekResetBtn?.addEventListener('click', resetGanttWeekWindow);
   ganttWeekFocusBtn?.addEventListener('click', toggleGanttFocusToday);
+  ganttWeekDayCount?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-schedule-days]');
+    if (!button) return;
+    setScheduleDayCount(Number(button.dataset.scheduleDays));
+  });
   ganttWeekStartDays?.addEventListener('click', (event) => {
     const button = event.target.closest('[data-week-start]');
     if (!button) return;
@@ -12343,6 +13160,16 @@ function isTaskCompletable(listId, task) {
 
 function getCompletableSelectedCount() {
   return getSelectedTaskItems().filter(({ list, task }) => isTaskCompletable(list, task)).length;
+}
+
+function isTaskUncompletable(listId, task) {
+  if (!task || !task.completed || task.freeTime) return false;
+  if (listId === 'session') return true;
+  return isPlannedList(listId);
+}
+
+function getUncompletableSelectedCount() {
+  return getSelectedTaskItems().filter(({ list, task }) => isTaskUncompletable(list, task)).length;
 }
 
 function updateSelectionClasses() {
@@ -12593,6 +13420,7 @@ function undoOpenSchedulerDrop() {
       renderGanttChart();
     }
     if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
+    else if (sprintSchedulerOpen && state.mode === 'focus') renderFocusView();
     persist({ skipUndoCheckpoint: true });
     return true;
   }
@@ -12736,6 +13564,7 @@ function buildPersistPayload() {
     weekWindowEndMinutes: state.weekWindowEndMinutes,
     weekStartsOn: normalizeWeekStartsOn(state.weekStartsOn),
     hiddenWeekdays: normalizeHiddenWeekdays(state.hiddenWeekdays),
+    scheduleDayCount: scheduleDayCount(),
     recentGanttColors: normalizeRecentGanttColors(state.recentGanttColors),
     sideEvents: normalizeSideEvents(state.sideEvents),
     labsFeatures: state.labsFeatures,
@@ -12848,6 +13677,13 @@ function showView(mode) {
   doneView.classList.toggle('hidden', mode !== 'done');
 
   if (mode !== 'focus') {
+    if (sprintSchedulerOpen) {
+      sprintSchedulerOpen = false;
+      document.body.classList.remove('design-sprint-scheduler-open');
+      if (ganttModal && !ganttModal.classList.contains('hidden')) {
+        closeGanttChart({ skipSprintReturn: true, immediate: true });
+      }
+    }
     state.designSprintFullscreen = false;
     document.body.classList.remove('design-sprint-fullscreen');
     closeDesignSprintFullscreenOptions();
@@ -13300,6 +14136,62 @@ function completeTaskFromDashboard(listId, taskIndex, durationMs) {
   renderEditView();
   refreshDrawerIfOpen();
   playCompleteSound();
+}
+
+function applyUncompleteTask(listId, taskIndex) {
+  const tasks = getTasksForList(listId);
+  const task = tasks?.[taskIndex];
+  if (!isTaskUncompletable(listId, task)) return false;
+
+  if (listId === 'session' && isSessionInProgress() && task.durationMs) {
+    state.totalSessionMs = Math.max(0, state.totalSessionMs - task.durationMs);
+  }
+
+  task.completed = false;
+  task.elapsedMs = 0;
+  task.skipped = false;
+  task.taskOvertimeMode = false;
+  delete task.durationMs;
+  delete task.historyRecorded;
+  delete task.billableDurationMs;
+  return true;
+}
+
+function uncompleteSelectedTasks() {
+  const items = getSelectedTaskItems().filter(({ list, task }) => isTaskUncompletable(list, task));
+  if (!items.length) return;
+
+  const indicesByList = {};
+  items.forEach(({ list, index }) => {
+    if (!indicesByList[list]) indicesByList[list] = [];
+    indicesByList[list].push(index);
+  });
+
+  let changed = 0;
+  Object.keys(indicesByList).forEach((listId) => {
+    indicesByList[listId].sort((a, b) => b - a).forEach((index) => {
+      if (applyUncompleteTask(listId, index)) changed += 1;
+    });
+  });
+  if (!changed) return;
+
+  clearSelection();
+  persist();
+  renderEditView();
+  refreshDrawerIfOpen();
+  if (ganttTarget && ganttModal && !ganttModal.classList.contains('hidden')) {
+    renderGanttChart();
+  }
+}
+
+function uncompleteTaskFromDashboard(listId, taskIndex) {
+  if (!applyUncompleteTask(listId, taskIndex)) return;
+  persist();
+  renderEditView();
+  refreshDrawerIfOpen();
+  if (ganttTarget && ganttModal && !ganttModal.classList.contains('hidden')) {
+    renderGanttChart();
+  }
 }
 
 function getTaskDetailSessionLabel(listId, task) {
@@ -15526,7 +16418,7 @@ function updateTimerDisplay() {
   }
   timerBar.classList.toggle('is-running', state.isRunning);
   pauseBtn.classList.toggle('is-paused', !state.isRunning);
-  pauseBtn.title = state.isRunning ? 'Pause' : 'Resume';
+  pauseBtn.title = `${state.isRunning ? 'Pause' : 'Resume'} (${shortcutLabel('sprintPause')})`;
   pauseBtn.setAttribute('aria-label', state.isRunning ? 'Pause' : 'Resume');
   updateSkipButtonState();
   updateTimerBarControlLabels();
@@ -15714,7 +16606,18 @@ function moveTasks(items, toList, toIndex) {
 
   if (resolved.length === 0) return;
 
-  const moved = resolved.map(({ fromList, task }) => convertTaskForMove(task, fromList, toList));
+  const moved = resolved.map(({ fromList, task }) => {
+    const converted = convertTaskForMove(task, fromList, toList);
+    if (
+      fromList === 'session'
+      && toList !== 'session'
+      && isLabsFeatureEnabled('scheduler')
+      && taskScheduledOnDate(task, todayDateKey())
+    ) {
+      clearTaskSchedule(converted);
+    }
+    return converted;
+  });
 
   const targetBefore = getTasksForList(toList);
   let insertAt = Math.max(0, Math.min(toIndex, targetBefore.length));
@@ -15778,7 +16681,7 @@ function moveSelectedTasksToSources(items) {
   Object.keys(byTarget).forEach((targetListId) => {
     const target = getTasksForList(targetListId);
     byTarget[targetListId].forEach(({ task }) => {
-      target.push(toBraindumpTaskFromSession(task));
+      target.push(braindumpTaskFromQueueReturn(task));
     });
   });
 
@@ -16214,12 +17117,20 @@ function showTaskContextMenu(e, listId, taskIndex) {
   taskContextMenuTarget = { listId, taskIndex };
   const selectionCount = state.selectedTasks.size;
   const completableCount = getCompletableSelectedCount();
+  const uncompletableCount = getUncompletableSelectedCount();
   const showComplete = completableCount > 0;
+  const showIncomplete = uncompletableCount > 0;
 
   taskContextCompleteBtn.classList.toggle('hidden', !showComplete);
   taskContextCompleteBtn.querySelector('span').textContent = completableCount > 1
     ? `Complete ${completableCount} tasks`
     : 'Complete task';
+  if (taskContextIncompleteBtn) {
+    taskContextIncompleteBtn.classList.toggle('hidden', !showIncomplete);
+    taskContextIncompleteBtn.querySelector('span').textContent = uncompletableCount > 1
+      ? `Mark ${uncompletableCount} tasks incomplete`
+      : 'Mark incomplete';
+  }
   taskContextEditDetailsBtn.classList.toggle('hidden', selectionCount > 1);
   taskContextConvertSessionBtn.classList.toggle('hidden', selectionCount > 1);
   taskContextDeleteBtn.querySelector('span').textContent = selectionCount > 1
@@ -16380,7 +17291,8 @@ function renderTaskList(listEl, listId, options = {}) {
       ? getEditTaskTimeHtml(task, isCompleted, placementSession)
       : getEditTaskLimitInputHtml(task, placementSession);
     const scheduleOntoChart = !!options.scheduleOntoChart && !isCompleted && !taskIsScheduled(task);
-    const moveToSessionHtml = isSession || (options.omitMoveToQueue && !scheduleOntoChart)
+    const alreadyOnTodaySchedule = isLabsFeatureEnabled('scheduler') && taskScheduledForToday(task);
+    const moveToSessionHtml = isSession || (options.omitMoveToQueue && !scheduleOntoChart) || alreadyOnTodaySchedule
       ? ''
       : `<button class="task-move-to-session" type="button" title="${scheduleOntoChart ? 'Add to today' : 'Move to queue'}" aria-label="${scheduleOntoChart ? 'Add to today' : 'Move to queue'}">
           <span class="task-arrow"></span>
@@ -16400,7 +17312,7 @@ function renderTaskList(listEl, listId, options = {}) {
     const pillTitle = overdue
       ? `Overdue. Open the week of ${formatCalendarDatePill(task.scheduledDate)}`
       : 'Open this week';
-    const datePill = isPlanned && pillColor
+    const datePill = (isPlanned || isSession) && pillColor
       ? `<button type="button" class="task-date-pill${overdue ? ' task-date-pill--overdue' : ''}" data-scheduled-date="${escapeHtml(task.scheduledDate)}" style="--pill-color:${overdue ? 'var(--danger)' : pillColor}" title="${escapeHtml(pillTitle)}" aria-label="${escapeHtml(pillTitle)}">${escapeHtml(pillLabel)}</button>`
       : '';
     const taskNameHtml = `<span class="task-text">${escapeHtml(task.text)}</span>${taskSubtaskBadgeHtml(task)}`;
@@ -16430,7 +17342,10 @@ function renderTaskList(listEl, listId, options = {}) {
       const openWeekFromPill = () => {
         const date = datePillBtn.getAttribute('data-scheduled-date');
         ganttSuppressBackdropClick = true;
-        openGanttChart('planned', getPlannedSessionIdFromListId(listId), { view: 'week', date });
+        const pillSessionId = isPlanned
+          ? getPlannedSessionIdFromListId(listId)
+          : (getPlannedSession(task.sourceSessionId) ? task.sourceSessionId : BRAINDUMP_SESSION_ID);
+        openGanttChart('planned', pillSessionId, { view: 'week', date });
         setTimeout(() => {
           ganttSuppressBackdropClick = false;
         }, 0);
@@ -17634,13 +18549,13 @@ const SCHEDULER_WEEK_TUTORIAL_STEPS = [
       || document.querySelector('.gantt-week-row--today')
       || document.querySelector('.gantt-week-row'),
     title: 'The board',
-    body: 'Click empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Right-click for color, complete, or delete. <strong>Side events</strong> sit just above and below a day.',
+    body: 'Click empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Hold Option and drag a task to duplicate it. Right-click for color, complete, or delete. <strong>Side events</strong> sit just above and below a day.',
   },
   {
     id: 'schedule-gear',
     selector: '#gantt-window-gear',
     title: 'Schedule settings',
-    body: '<strong>Hours</strong>, which days show up, and your <strong>calendars</strong> all live behind this button.',
+    body: '<strong>Hours</strong>, how many days you see, which days show up, and your <strong>calendars</strong> all live behind this button.',
   },
   {
     id: 'back',
@@ -17667,7 +18582,7 @@ const SCHEDULER_DAY_TUTORIAL_STEPS = [
     id: 'chart',
     selector: '#gantt-chart',
     title: 'The board',
-    body: 'Click or drag empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Right-click for color, complete, or delete.',
+    body: 'Click or drag empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Hold Option and drag a task to duplicate it. Right-click for color, complete, or delete.',
   },
   {
     id: 'schedule-gear',
@@ -20862,6 +21777,7 @@ function setLabsFeatureEnabled(featureId, enabled) {
       closeGanttChart();
     }
     if (state.mode === 'edit') renderEditView();
+    syncTimerSchedulerButton();
   }
 
   persist(featureId === 'scheduleApi' ? { progressOnly: false } : undefined);
@@ -21322,6 +22238,7 @@ function applySavedData(saved, { mergeLabsFromLocal = true } = {}) {
   state.weekWindowEndMinutes = weekWindow.windowEndMinutes;
   state.weekStartsOn = normalizeWeekStartsOn(saved.weekStartsOn);
   state.hiddenWeekdays = normalizeHiddenWeekdays(saved.hiddenWeekdays);
+  state.scheduleDayCount = normalizeScheduleDayCount(saved.scheduleDayCount);
   renderWeekSettings();
   state.recentGanttColors = normalizeRecentGanttColors(saved.recentGanttColors);
   state.sideEvents = normalizeSideEvents(saved.sideEvents);
@@ -21394,11 +22311,17 @@ async function applyRestoredData(saved) {
   setExpiredUI(false);
   applySavedData(saved, { mergeLabsFromLocal: false });
   routeToSavedMode(saved);
+  if (state.mode === 'edit') syncTodayScheduleIntoQueue();
   persist();
+  if (state.mode === 'edit') renderEditView();
 }
 
 function renderEditView() {
   hideTaskContextMenu();
+  if (state.mode === 'edit') {
+    const synced = syncTodayScheduleIntoQueue();
+    if (synced && !isInitializing) persist({ skipUndoCheckpoint: true });
+  }
   renderPlannedSessions();
   renderTaskList(sessionList, 'session');
   const incompleteCount = getSessionIncompleteIndices().length;
@@ -21480,7 +22403,7 @@ function clearAllSessionTasks() {
   retainCompletedSchedule(targets.filter((task) => task.completed), !!archived);
   ensureBraindumpSession();
   getBraindumpSession().tasks.push(
-    ...targets.filter((task) => !task.completed).map(toBraindumpTaskFromSession),
+    ...targets.filter((task) => !task.completed).map(braindumpTaskFromQueueReturn),
   );
   if (emptying) {
     state.sessionTasks = [];
@@ -21525,7 +22448,9 @@ function moveQueueSessionBack(sessionId) {
   }
   ensureBraindumpSession();
   const targetSession = getPlannedSession(sessionId) || getBraindumpSession();
-  targetSession.tasks.push(...moving.map((task) => toBraindumpTaskFromSession(task)));
+  targetSession.tasks.push(...moving.map((task) => (
+    task.completed ? toBraindumpTaskFromSession(task) : braindumpTaskFromQueueReturn(task)
+  )));
   if (emptying) {
     state.sessionTasks = [];
     state.currentIndex = 0;
@@ -21778,6 +22703,7 @@ function renderFocusView() {
   }
 
   applyDesignSprintPresentation();
+  syncTimerSchedulerButton();
   currentTaskEl.textContent = current.text.toUpperCase();
   invalidateFocusBarWidthCache();
   updateTimerDisplay();
@@ -22877,9 +23803,10 @@ function backToEdit() {
   setExpiredUI(false);
   clearAllSkippedFlags();
   const removedFreeTime = removeIncompleteFreeTimeTasks();
+  const restoredSchedule = restoreTodayScheduleAfterQuickStart();
   showView('edit');
   renderEditView();
-  if (removedFreeTime) persist({ skipUndoCheckpoint: true });
+  if (removedFreeTime || restoredSchedule) persist({ skipUndoCheckpoint: true });
   focusSessionAddInput();
 }
 
@@ -22986,7 +23913,7 @@ designSprintEditBtn?.addEventListener('click', (event) => {
 });
 designSprintSchedulerBtn?.addEventListener('click', (event) => {
   event.stopPropagation();
-  openSchedulerFromSprint();
+  openSchedulerFromFocus();
 });
 designSprintWrapUpToast?.querySelector('.design-sprint-wrap-up-toast-message')?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -23071,7 +23998,7 @@ window.addEventListener('resize', () => {
 bindGanttZoomInput();
 
 document.addEventListener('keydown', (event) => {
-  if (isShortcutRecording() || !isDesignSprintFocus()) return;
+  if (isShortcutRecording() || state.mode !== 'focus') return;
   if (sprintSchedulerOpen || isDesignSprintShortcutModalOpen() || isDesignSprintTimeModalOpen() || isEarlyFinishModalOpen()) return;
   const direction = matchesShortcut(event, 'sprintPrevTask')
     ? -1
@@ -23701,6 +24628,17 @@ taskContextCompleteBtn.addEventListener('click', () => {
   openCompleteTaskModal(listId, taskIndex);
 });
 
+taskContextIncompleteBtn?.addEventListener('click', () => {
+  if (!taskContextMenuTarget) return;
+  const { listId, taskIndex } = taskContextMenuTarget;
+  hideTaskContextMenu();
+  if (state.selectedTasks.size > 1) {
+    uncompleteSelectedTasks();
+    return;
+  }
+  uncompleteTaskFromDashboard(listId, taskIndex);
+});
+
 taskContextDuplicateBtn.addEventListener('click', () => {
   if (!taskContextMenuTarget) return;
   const { listId, taskIndex } = taskContextMenuTarget;
@@ -24029,7 +24967,11 @@ document.addEventListener('contextmenu', (e) => {
   }
 });
 
-backToEditBtn.addEventListener('click', backToEdit);
+backToEditBtn.addEventListener('click', goToDashboardFromSprint);
+timerSchedulerBtn?.addEventListener('click', () => {
+  if (sprintSchedulerOpen) closeGanttChart();
+  else openSchedulerFromFocus();
+});
 fullscreenTaskToggleBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   toggleFullscreenTaskPanel();
@@ -24125,6 +25067,7 @@ resetBtn.addEventListener('click', () => {
   window.slashIt.stopCelebration();
   retainCompletedSchedule(state.sessionTasks.filter((task) => task.completed), true);
   state.sessionTasks = state.sessionTasks.filter((t) => !t.completed);
+  restoreTodayScheduleAfterQuickStart();
   resetSessionProgressState();
   resetTaskTimerState();
   showView('edit');
@@ -24649,6 +25592,9 @@ function startOnboardingSession() {
     archiveCurrentSession('abandoned');
   }
 
+  retainCompletedSchedule(state.sessionTasks.filter((task) => task.completed), true);
+  parkIncompleteQueueTasks();
+
   state.designSprintMode = asDesignSprint;
   const startedAt = Date.now();
   const sourceMeta = { sourceSessionId: id, sourceSessionName: name };
@@ -24736,6 +25682,15 @@ async function init() {
   routeToSavedMode(saved);
   updateShortcutSurfaces();
   isInitializing = false;
+  startTodayScheduleSyncWatch();
+
+  if (state.mode === 'edit') {
+    const synced = syncTodayScheduleIntoQueue();
+    if (synced) {
+      persist({ skipUndoCheckpoint: true });
+      renderEditView();
+    }
+  }
 
   if (launchMode === 'focus' && saved.designSprintMode && state.mode === 'edit') {
     persist();

@@ -5182,12 +5182,13 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
   min-width: 0;
   min-height: 0;
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--accent) transparent;
 }
 
 .gantt-week-scroll::-webkit-scrollbar {
+  width: 1px;
   height: 1px;
   background: transparent;
 }
@@ -5216,7 +5217,7 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
   gap: 0;
   width: max-content;
   min-width: 100%;
-  height: 100%;
+  height: auto;
   min-height: 100%;
 }
 
@@ -5233,6 +5234,16 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
   flex: 0 0 auto;
   align-items: end;
   margin-bottom: calc(6px * var(--edit-scale));
+}
+
+.gantt-chart--week .gantt-week-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background-color: var(--bg);
+  background-image: var(--grain-image);
+  background-repeat: repeat;
+  background-size: var(--grain-size);
 }
 
 .gantt-week-head .gantt-axis {
@@ -5278,6 +5289,7 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
 }
 
 .gantt-chart--week .gantt-week-body {
+  min-height: auto;
   border-top: 0;
   background-image: linear-gradient(var(--gantt-week-line, rgba(255, 255, 255, 0.07)), var(--gantt-week-line, rgba(255, 255, 255, 0.07)));
   background-repeat: no-repeat;
@@ -5607,6 +5619,10 @@ button.gantt-week-day:hover,
   gap: calc(8px * var(--edit-scale));
 }
 
+.gantt-week-setting.hidden {
+  display: none;
+}
+
 .gantt-week-day-row {
   display: flex;
   gap: calc(4px * var(--edit-scale));
@@ -5894,6 +5910,18 @@ button.gantt-week-day:hover,
 .gantt-move-ghost--completed {
   background: color-mix(in srgb, var(--gantt-fill) 42%, #0e0e0e);
   color: color-mix(in srgb, var(--gantt-fill) 84%, #fff);
+}
+
+.gantt-move-ghost--duplicate {
+  background: color-mix(in srgb, var(--gantt-fill, var(--accent)) 22%, transparent);
+  color: var(--gantt-fill, var(--accent));
+  outline: 1.5px dashed var(--gantt-fill, var(--accent));
+  outline-offset: -2px;
+}
+
+.gantt-chart--duplicating,
+.gantt-chart--duplicating .gantt-segment--free {
+  cursor: copy;
 }
 
 .gantt-place-session {
@@ -8354,6 +8382,27 @@ body.mode-focus.design-sprint-scheduler-open #gantt-modal {
   z-index: 350;
 }
 
+body.mode-focus.design-sprint-scheduler-open:not(.design-sprint-active) {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--bg);
+}
+
+body.mode-focus.design-sprint-scheduler-open:not(.design-sprint-active) #focus-view {
+  height: auto;
+  min-height: 0;
+  flex: 0 0 auto;
+}
+
+body.mode-focus.design-sprint-scheduler-open:not(.design-sprint-active) .timer-bar {
+  z-index: 360;
+}
+
+body.mode-focus.design-sprint-scheduler-open:not(.design-sprint-active) #gantt-modal {
+  padding-bottom: calc(72px * var(--timer-bar-scale, 1));
+}
+
 #design-sprint-time-modal,
 #design-sprint-early-finish-modal {
   z-index: 350;
@@ -9082,7 +9131,8 @@ body.mode-focus.design-sprint-active.design-sprint-fullscreen.design-sprint-big-
 }
 
 body.mode-focus.design-sprint-active.design-sprint-paused.design-sprint-fullscreen::before,
-body.mode-focus.design-sprint-active.design-sprint-paused.design-sprint-scheduler-open::before {
+body.mode-focus.design-sprint-active.design-sprint-paused.design-sprint-scheduler-open::before,
+body.mode-focus.timer-bar-size-fullscreen.design-sprint-paused::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -9917,7 +9967,7 @@ body.mode-focus.timer-bar-hide-notice .focus-stack {
 }
 
 .timer-bar.timer-actions-open {
-  max-width: calc((450px + 160px) * var(--timer-bar-scale, 1));
+  max-width: calc((450px + 196px) * var(--timer-bar-scale, 1));
 }
 
 .timer-bar.timer-bar--expanded,
@@ -10210,12 +10260,16 @@ body.mode-focus.timer-bar-hide-notice .focus-stack {
 }
 
 .icon-skip .skip-icon,
-.icon-edit .edit-icon {
+.icon-dashboard svg,
+.icon-scheduler svg {
   display: block;
   width: calc(14px * var(--timer-bar-scale, 1));
   height: calc(14px * var(--timer-bar-scale, 1));
-  object-fit: contain;
-  filter: brightness(0) invert(1);
+}
+
+.icon-scheduler .session-gantt-icon {
+  width: calc(16px * var(--timer-bar-scale, 1));
+  height: calc(6px * var(--timer-bar-scale, 1));
 }
 
 .pause-btn svg {
@@ -10228,7 +10282,8 @@ body.mode-focus.timer-bar-hide-notice .focus-stack {
   height: calc(16px * var(--timer-bar-scale, 1));
 }
 
-.icon-edit {
+.icon-dashboard,
+.icon-scheduler {
   flex-shrink: 0;
   -webkit-app-region: no-drag;
 }
@@ -10482,17 +10537,18 @@ body.mode-focus.timer-bar-size-fullscreen .pause-btn {
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-size svg,
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-hide svg,
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-restart svg,
+body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-dashboard svg,
 body.mode-focus.timer-bar-size-fullscreen .timer-actions .timer-actions-toggle svg,
 body.mode-focus.timer-bar-size-fullscreen .pause-btn svg,
-body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-complete svg {
+body.mode-focus.timer-bar-size-fullscreen .timer-actions .icon-complete svg,
+body.mode-focus.timer-bar-size-fullscreen .icon-skip .skip-icon {
   width: clamp(16px, 1.8vw, 20px);
   height: clamp(16px, 1.8vw, 20px);
 }
 
-body.mode-focus.timer-bar-size-fullscreen .icon-skip .skip-icon,
-body.mode-focus.timer-bar-size-fullscreen .icon-edit .edit-icon {
-  width: clamp(16px, 1.8vw, 20px);
-  height: clamp(16px, 1.8vw, 20px);
+body.mode-focus.timer-bar-size-fullscreen .icon-scheduler .session-gantt-icon {
+  width: clamp(18px, 2vw, 22px);
+  height: clamp(7px, 0.8vw, 9px);
 }
 
 body.mode-focus.timer-bar-size-fullscreen .expired-actions,

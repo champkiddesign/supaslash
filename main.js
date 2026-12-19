@@ -1080,6 +1080,34 @@ function resizeFocusWindow({
     return;
   }
 
+  if (overlay) {
+    focusWindowFullscreen = false;
+    applyMainWindowStacking();
+    const display = getMainDisplay();
+    const { x: areaX, y: areaY, width: areaWidth, height: areaHeight } = display.workArea;
+    const height = Math.max(FOCUS_BAR_HEIGHT, Math.min(Math.ceil(contentHeight || areaHeight), areaHeight));
+    focusBarHeight = height;
+    focusPositionCustomized = false;
+    mainWindow.setResizable(false);
+    mainWindow.setBackgroundColor('#00000000');
+    mainWindow.setMinimumSize(1, 1);
+    mainWindow.setMaximumSize(areaWidth, areaHeight);
+    suppressFocusMoveEvent = true;
+    mainWindow.setBounds({
+      x: areaX,
+      y: areaY + areaHeight - height,
+      width: areaWidth,
+      height,
+    }, false);
+    mainWindow.setMinimumSize(areaWidth, height);
+    mainWindow.setMaximumSize(areaWidth, height);
+    suppressFocusMoveEvent = false;
+    mainWindow.webContents.invalidate();
+    mainWindow.show();
+    restoreSprintApproachGlowLayer({ force: true });
+    return;
+  }
+
   focusWindowFullscreen = false;
   applyMainWindowStacking();
   const height = Math.max(1, Math.ceil(contentHeight || focusBarHeight));
@@ -1428,6 +1456,12 @@ function applyWindowSize(mode, options = {}) {
       });
     } else if (options.fullscreen) {
       resizeFocusWindow({ fullscreen: true });
+    } else if (options.overlay) {
+      resizeFocusWindow({
+        overlay: true,
+        height: options.height,
+        width: options.width,
+      });
     } else {
       focusWindowFullscreen = false;
       const barHeight = Math.max(1, Math.round(options.height || FOCUS_BAR_HEIGHT));
@@ -1742,6 +1776,15 @@ ipcMain.handle('set-focus-dimensions', (_event, dimensions = {}) => {
   if (dimensions.fullscreen) {
     focusPositionCustomized = false;
     resizeFocusWindow({ fullscreen: true });
+    return true;
+  }
+  if (dimensions.overlay) {
+    focusPositionCustomized = false;
+    resizeFocusWindow({
+      overlay: true,
+      width: dimensions.width,
+      height: dimensions.height,
+    });
     return true;
   }
   if (typeof dimensions.focusPositionCustomized === 'boolean') {
