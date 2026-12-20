@@ -444,6 +444,26 @@
           <input id="invoice-settings-email" class="template-editor-input invoice-settings-input" type="email" autocomplete="email" />
           <label class="billable-field-label" for="invoice-settings-address">Address</label>
           <textarea id="invoice-settings-address" class="template-editor-input invoice-settings-textarea" rows="3" autocomplete="street-address"></textarea>
+          <label class="billable-field-label" for="invoice-settings-hourly-rate">Default hourly rate</label>
+          <div class="billable-rate-input-wrap">
+            <input id="invoice-settings-hourly-rate" class="billable-rate-input invoice-settings-rate-input" type="text" placeholder="75" autocomplete="off" />
+            <span class="billable-rate-suffix">/hr</span>
+          </div>
+          <span class="billable-field-label">Default rounding</span>
+          <div id="invoice-settings-round-options" class="billable-round-options" role="radiogroup" aria-label="Default rounding">
+            <button type="button" class="billable-round-option" data-round-minutes="" role="radio" aria-checked="true">None</button>
+            <button type="button" class="billable-round-option" data-round-minutes="10" role="radio" aria-checked="false">10m</button>
+            <button type="button" class="billable-round-option" data-round-minutes="15" role="radio" aria-checked="false">15m</button>
+            <button type="button" class="billable-round-option" data-round-minutes="20" role="radio" aria-checked="false">20m</button>
+            <button type="button" class="billable-round-option" data-round-minutes="30" role="radio" aria-checked="false">30m</button>
+          </div>
+          <div id="invoice-settings-round-scope-row" class="billable-round-scope-row hidden">
+            <span class="billable-field-label">Apply rounding</span>
+            <div id="invoice-settings-round-scope-options" class="billable-round-scope-options" role="radiogroup" aria-label="Apply default rounding">
+              <button type="button" class="billable-round-scope-option" data-round-scope="session" role="radio" aria-checked="true">Per session</button>
+              <button type="button" class="billable-round-scope-option" data-round-scope="task" role="radio" aria-checked="false">Per task</button>
+            </div>
+          </div>
         </div>
         <div class="clear-session-modal-actions">
           <button id="invoice-settings-done-btn" class="clear-session-modal-btn" type="button">Done</button>
@@ -1032,6 +1052,7 @@
     <div class="clear-session-modal-card task-detail-modal-card">
       <div class="task-detail-header">
         <h3 id="task-detail-title" class="clear-session-modal-title task-detail-modal-title">Task details</h3>
+        <button type="button" id="task-detail-billable-btn" class="session-billable-btn" title="Billable settings" aria-label="Billable settings">$</button>
         <button id="task-detail-menu-btn" class="task-detail-menu-btn" type="button" aria-label="Task actions" aria-haspopup="menu" aria-expanded="false">
           <svg class="task-detail-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <circle cx="12" cy="5" r="1.75"/>
@@ -1061,6 +1082,32 @@
       <input id="task-detail-name-input" type="text" class="task-detail-name-input" autocomplete="off" />
       <label for="task-detail-limit-input" class="task-detail-label">Estimated time</label>
       <input id="task-detail-limit-input" type="text" class="task-detail-limit-input" placeholder="20m" autocomplete="off" />
+      <div id="task-detail-billable-options" class="task-detail-billable-options hidden">
+        <div class="billable-rate-row">
+          <label for="task-detail-billable-rate-input" class="billable-field-label">Hourly rate</label>
+          <div class="billable-rate-input-wrap">
+            <input id="task-detail-billable-rate-input" type="text" class="billable-rate-input" placeholder="75" autocomplete="off" />
+            <span class="billable-rate-suffix">/hr</span>
+          </div>
+        </div>
+        <div class="billable-round-row">
+          <span class="billable-field-label">Round up to nearest</span>
+          <div id="task-detail-billable-round-options" class="billable-round-options" role="radiogroup" aria-label="Round up time">
+            <button type="button" class="billable-round-option" data-round-minutes="" role="radio" aria-checked="true">None</button>
+            <button type="button" class="billable-round-option" data-round-minutes="10" role="radio" aria-checked="false">10m</button>
+            <button type="button" class="billable-round-option" data-round-minutes="15" role="radio" aria-checked="false">15m</button>
+            <button type="button" class="billable-round-option" data-round-minutes="20" role="radio" aria-checked="false">20m</button>
+            <button type="button" class="billable-round-option" data-round-minutes="30" role="radio" aria-checked="false">30m</button>
+          </div>
+        </div>
+        <div id="task-detail-billable-round-scope-row" class="billable-round-scope-row hidden">
+          <span class="billable-field-label">Apply rounding</span>
+          <div id="task-detail-billable-round-scope-options" class="billable-round-scope-options" role="radiogroup" aria-label="Apply rounding">
+            <button type="button" class="billable-round-scope-option" data-round-scope="session" role="radio" aria-checked="true">Per session</button>
+            <button type="button" class="billable-round-scope-option" data-round-scope="task" role="radio" aria-checked="false">Per task</button>
+          </div>
+        </div>
+      </div>
       <label for="task-detail-notes-input" class="task-detail-label">Notes</label>
       <textarea id="task-detail-notes-input" class="task-detail-notes-input" rows="5" placeholder="Add notes, links, and context"></textarea>
       <div id="task-detail-link-previews" class="task-detail-link-previews"></div>

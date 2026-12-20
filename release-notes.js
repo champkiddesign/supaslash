@@ -1,4 +1,25 @@
 const RELEASES = {
+  '1.0.31': {
+    releasedAt: '2026-12-20',
+    slides: [
+      {
+        title: 'Bill a single task',
+        description: 'A task can be billable on its own. Tap the $ in task details, set a rate and rounding, and that task tracks earnings even when the session is not. If the session already is billable, the task follows it. On the scheduler, a $ sits to the right of billable task names and matches the name color.',
+      },
+      {
+        title: 'Your default rate',
+        description: 'Set an hourly rate and rounding once in Personal Profile. New billable sessions and tasks start there. You can still change the rate and rounding on any session or task.',
+      },
+      {
+        title: 'Split a task',
+        description: 'Drop a task on the middle of another and a gap opens. Drag left or right to place it, then let go. Dropping on an edge still swaps the two tasks.',
+      },
+      {
+        title: 'Undo',
+        description: 'Command-Z undoes the last change, including deleting a session. During a sprint, it undoes the last move on the scheduler. Command-Shift-Z brings it back.',
+      },
+    ],
+  },
   '1.0.30': {
     releasedAt: '2026-12-19',
     slides: [

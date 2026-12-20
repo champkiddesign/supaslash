@@ -1555,8 +1555,22 @@ function setupAppMenu() {
     {
       label: 'Edit',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        {
+          label: 'Undo',
+          accelerator: 'CmdOrCtrl+Z',
+          registerAccelerator: false,
+          click: () => {
+            if (isLiveWindow(mainWindow)) mainWindow.webContents.send('app-undo');
+          },
+        },
+        {
+          label: 'Redo',
+          accelerator: 'CmdOrCtrl+Shift+Z',
+          registerAccelerator: false,
+          click: () => {
+            if (isLiveWindow(mainWindow)) mainWindow.webContents.send('app-redo');
+          },
+        },
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },

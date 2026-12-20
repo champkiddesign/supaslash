@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld('slashIt', {
   waitForInitialUpdateCheck: () => ipcRenderer.invoke('wait-for-initial-update-check'),
   onUpdateInstallPending: (callback) => ipcRenderer.on('update-install-pending', callback),
   onOpenWhatsNew: (callback) => ipcRenderer.on('open-whats-new', callback),
+  onAppUndo: (callback) => ipcRenderer.on('app-undo', callback),
+  onAppRedo: (callback) => ipcRenderer.on('app-redo', callback),
   pickTaskAttachments: () => ipcRenderer.invoke('pick-task-attachments'),
   openTaskAttachment: (attachment) => ipcRenderer.invoke('open-task-attachment', attachment),
   removeTaskAttachmentFile: (attachment) => ipcRenderer.invoke('remove-task-attachment-file', attachment),

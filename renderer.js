@@ -78,6 +78,9 @@ const state = {
     businessName: '',
     email: '',
     address: '',
+    defaultHourlyRate: null,
+    defaultBillableRoundMinutes: null,
+    defaultBillableRoundScope: 'session',
   },
   lastSeenWhatsNewVersion: null,
   lastLaunchedAppVersion: null,
@@ -204,9 +207,15 @@ const invoiceSettingsNameInput = document.getElementById('invoice-settings-name'
 const invoiceSettingsBusinessNameInput = document.getElementById('invoice-settings-business-name');
 const invoiceSettingsEmailInput = document.getElementById('invoice-settings-email');
 const invoiceSettingsAddressInput = document.getElementById('invoice-settings-address');
+const invoiceSettingsHourlyRateInput = document.getElementById('invoice-settings-hourly-rate');
+const invoiceSettingsRoundOptions = document.getElementById('invoice-settings-round-options');
+const invoiceSettingsRoundScopeRow = document.getElementById('invoice-settings-round-scope-row');
+const invoiceSettingsRoundScopeOptions = document.getElementById('invoice-settings-round-scope-options');
 const invoiceSettingsDoneBtn = document.getElementById('invoice-settings-done-btn');
 const invoiceSettingsCancelBtn = document.getElementById('invoice-settings-cancel-btn');
 let invoiceSettingsFormLogoDataUrl = '';
+let invoiceSettingsFormRoundMinutes = null;
+let invoiceSettingsFormRoundScope = 'session';
 const licenseModal = document.getElementById('license-modal');
 const licenseModalStatus = document.getElementById('license-modal-status');
 const licenseModalDetail = document.getElementById('license-modal-detail');
@@ -525,6 +534,12 @@ const taskDetailOverflowMenu = document.getElementById('task-detail-overflow-men
 const taskDetailSessionBadge = document.getElementById('task-detail-session-badge');
 const taskDetailNameInput = document.getElementById('task-detail-name-input');
 const taskDetailLimitInput = document.getElementById('task-detail-limit-input');
+const taskDetailBillableBtn = document.getElementById('task-detail-billable-btn');
+const taskDetailBillableOptions = document.getElementById('task-detail-billable-options');
+const taskDetailBillableRateInput = document.getElementById('task-detail-billable-rate-input');
+const taskDetailBillableRoundOptions = document.getElementById('task-detail-billable-round-options');
+const taskDetailBillableRoundScopeRow = document.getElementById('task-detail-billable-round-scope-row');
+const taskDetailBillableRoundScopeOptions = document.getElementById('task-detail-billable-round-scope-options');
 const taskDetailNotesInput = document.getElementById('task-detail-notes-input');
 const taskDetailLinkPreviews = document.getElementById('task-detail-link-previews');
 const taskDetailSubtasksList = document.getElementById('task-detail-subtasks-list');
@@ -3585,12 +3600,22 @@ function normalizeSubtasks(subtasks) {
   }).filter(Boolean);
 }
 
+function applyTaskBillableFields(normalized, task) {
+  if (!task?.hourlyRateEnabled) return normalized;
+  normalized.hourlyRateEnabled = true;
+  normalized.hourlyRate = parseHourlyRate(task.hourlyRate);
+  normalized.billableRoundMinutes = normalizeBillableRoundMinutes(task.billableRoundMinutes);
+  normalized.billableRoundScope = normalizeBillableRoundScope(task.billableRoundScope);
+  return normalized;
+}
+
 function applyTaskDetailFields(normalized, task) {
   normalized.notes = typeof task.notes === 'string' ? task.notes : '';
   const attachments = normalizeTaskAttachments(task.attachments);
   if (attachments.length > 0) normalized.attachments = attachments;
   const subtasks = normalizeSubtasks(task?.subtasks);
   if (subtasks.length) normalized.subtasks = subtasks;
+  applyTaskBillableFields(normalized, task);
   return normalized;
 }
 
@@ -4288,6 +4313,7 @@ function normalizeQuickStartRateSettings(settings) {
 
 function createQuickStartBillableDraft() {
   const settings = normalizeQuickStartRateSettings(state.quickStartRateSettings);
+  applyProfileBillableDefaults(settings);
   return {
     id: QUICK_START_SESSION_ID,
     name: QUICK_START_DEFAULT_NAME,
@@ -5583,6 +5609,7 @@ async function cloneTemplateTask(templateId, taskIndex) {
   task.scheduledDate = null;
   task.windowStartMinutes = null;
   state.sessionTasks.push(task);
+  noteSchedulerCreate(task);
   return task;
 }
 
@@ -5749,8 +5776,47 @@ function getTaskEarningsMs(task, isCurrentTask) {
   return 0;
 }
 
+function getTaskOwningSessionId(task, sessionId) {
+  if (sessionId) return sessionId;
+  if (task?.sourceSessionId) return task.sourceSessionId;
+  return BRAINDUMP_SESSION_ID;
+}
+
+function sessionBillableIsActive(sessionId) {
+  return !!getPlannedSessionRateSettings(sessionId).enabled;
+}
+
+function getTaskRateSettings(task, sessionId) {
+  const sid = getTaskOwningSessionId(task, sessionId);
+  const sessionSettings = getPlannedSessionRateSettings(sid);
+  if (sessionSettings.enabled) {
+    return { ...sessionSettings, billedThrough: 'session' };
+  }
+  if (task?.hourlyRateEnabled) {
+    return {
+      enabled: true,
+      rate: parseHourlyRate(task.hourlyRate),
+      roundMinutes: normalizeBillableRoundMinutes(task.billableRoundMinutes),
+      roundScope: normalizeBillableRoundScope(task.billableRoundScope),
+      billedThrough: 'task',
+    };
+  }
+  return {
+    enabled: false,
+    rate: null,
+    roundMinutes: null,
+    roundScope: 'session',
+    billedThrough: null,
+  };
+}
+
+function taskBillableIconIsActive(task, sessionId) {
+  if (sessionBillableIsActive(getTaskOwningSessionId(task, sessionId))) return true;
+  return !!task?.hourlyRateEnabled;
+}
+
 function getTaskEarnings(task, isCurrentTask) {
-  const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(task.sourceSessionId);
+  const { enabled, rate, roundMinutes, roundScope } = getTaskRateSettings(task);
   if (!enabled || !rate) return 0;
   const ms = getTaskEarningsMs(task, isCurrentTask);
   if (!ms || ms <= 0) return 0;
@@ -5823,41 +5889,53 @@ function getSessionWithWindow(sessionId) {
   return getPlannedSession(sessionId) || getArchivedPlannedSession(sessionId);
 }
 
-function getSessionEarnings() {
-  saveCurrentTaskProgress();
-  const currentIndex = state.focusTaskIndex;
-
-  const groups = new Map();
-  state.sessionTasks.forEach((task, index) => {
-    const sessionId = task.sourceSessionId || BRAINDUMP_SESSION_ID;
-    if (!groups.has(sessionId)) groups.set(sessionId, []);
-    groups.get(sessionId).push({ task, index });
-  });
-
+function addGroupedBillableEarnings(groups) {
   let total = 0;
-  groups.forEach((items, sessionId) => {
-    const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(sessionId);
-    if (!enabled || !rate) return;
-
-    if (roundScope === 'task') {
-      items.forEach(({ task, index }) => {
-        total += getTaskEarnings(task, index === currentIndex);
+  groups.forEach((group) => {
+    if (!group.rate) return;
+    if (group.roundScope === 'task') {
+      group.items.forEach(({ task, index }) => {
+        total += getTaskEarnings(task, index === state.focusTaskIndex);
       });
       return;
     }
-
     let totalMs = 0;
-    items.forEach(({ task, index }) => {
-      const ms = getTaskEarningsMs(task, index === currentIndex);
+    group.items.forEach(({ task, index }) => {
+      const ms = getTaskEarningsMs(task, index === state.focusTaskIndex);
       if (ms > 0) totalMs += ms;
     });
-    total += calculateBillableEarnings(totalMs, rate, roundMinutes);
+    total += calculateBillableEarnings(totalMs, group.rate, group.roundMinutes);
   });
   return total;
 }
 
+function getSessionEarnings() {
+  saveCurrentTaskProgress();
+
+  const groups = new Map();
+  state.sessionTasks.forEach((task, index) => {
+    const settings = getTaskRateSettings(task);
+    if (!settings.enabled || !settings.rate) return;
+    const sessionId = getTaskOwningSessionId(task);
+    const key = settings.billedThrough === 'session'
+      ? `session:${sessionId}`
+      : `task:${sessionId}:${settings.rate}:${settings.roundMinutes ?? ''}:${settings.roundScope}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        rate: settings.rate,
+        roundMinutes: settings.roundMinutes,
+        roundScope: settings.roundScope,
+        items: [],
+      });
+    }
+    groups.get(key).items.push({ task, index });
+  });
+
+  return addGroupedBillableEarnings(groups);
+}
+
 function getRawTaskEarnings(task, isCurrentTask) {
-  const { enabled, rate } = getPlannedSessionRateSettings(task.sourceSessionId);
+  const { enabled, rate } = getTaskRateSettings(task);
   if (!enabled || !rate) return 0;
   const ms = getTaskEarningsMs(task, isCurrentTask);
   if (!ms || ms <= 0) return 0;
@@ -5876,8 +5954,7 @@ function getSessionEarningsLive() {
 function getQueueRoundingDisplaySettings() {
   const currentTask = getCurrentTask();
   if (currentTask) {
-    const sessionId = currentTask.sourceSessionId || BRAINDUMP_SESSION_ID;
-    const settings = getPlannedSessionRateSettings(sessionId);
+    const settings = getTaskRateSettings(currentTask);
     if (settings.enabled && settings.rate && settings.roundMinutes) {
       return settings;
     }
@@ -5887,8 +5964,7 @@ function getQueueRoundingDisplaySettings() {
   }
 
   for (const task of state.sessionTasks) {
-    const sessionId = task.sourceSessionId || BRAINDUMP_SESSION_ID;
-    const settings = getPlannedSessionRateSettings(sessionId);
+    const settings = getTaskRateSettings(task);
     if (settings.enabled && settings.rate && settings.roundMinutes) {
       return settings;
     }
@@ -5933,7 +6009,7 @@ function syncEarningsSplitBarWidth(displayText) {
 
 function isTaskBillable(task) {
   if (!task) return false;
-  const { enabled, rate } = getPlannedSessionRateSettings(task.sourceSessionId);
+  const { enabled, rate } = getTaskRateSettings(task);
   return !!(enabled && rate > 0);
 }
 
@@ -6313,7 +6389,7 @@ function convertTaskToSession(listId, taskIndex) {
   const name = (task.text || '').trim() || 'Session';
   const carry = !(listId === 'session' && task.completed) && taskHasDetailWorthKeeping(task);
   const carriedTask = carry ? normalizeBraindumpTask(task) : null;
-  if (!carry) void cleanupTaskAttachments(task);
+  if (!carry) deferAttachmentCleanup(task);
 
   tasks.splice(taskIndex, 1);
   state.selectedTasks.delete(task);
@@ -6863,16 +6939,16 @@ function openDeleteSessionForeverModal(sessionId, source) {
     const taskCount = session.tasks.length;
     const taskLabel = taskCount === 1 ? 'task' : 'tasks';
     message = taskCount === 0
-      ? `Delete ${session.name} forever? This cannot be undone.`
-      : `Delete ${session.name} and its ${taskCount} ${taskLabel} forever? This cannot be undone.`;
+      ? `Delete ${session.name} forever? You can undo this with ${shortcutLabel('undo')}.`
+      : `Delete ${session.name} and its ${taskCount} ${taskLabel} forever? You can undo this with ${shortcutLabel('undo')}.`;
   } else {
     session = getArchivedPlannedSession(sessionId);
     if (!session) return;
     const taskCount = session.tasks.length;
     const taskLabel = taskCount === 1 ? 'task' : 'tasks';
     message = taskCount === 0
-      ? `Delete ${session.name} forever? This cannot be undone.`
-      : `Delete ${session.name} and its ${taskCount} ${taskLabel} forever? This cannot be undone.`;
+      ? `Delete ${session.name} forever? You can undo this with ${shortcutLabel('undo')}.`
+      : `Delete ${session.name} and its ${taskCount} ${taskLabel} forever? You can undo this with ${shortcutLabel('undo')}.`;
   }
 
   pendingDeleteForeverSessionId = sessionId;
@@ -6972,6 +7048,7 @@ function openBillableModal(sessionId) {
     billableRoundMinutes: session.billableRoundMinutes,
     billableRoundScope: session.billableRoundScope,
   };
+  if (session.hourlyRateEnabled) applyProfileBillableDefaults(session);
 
   const displayName = sessionId === QUICK_START_SESSION_ID
     ? (quickStartSessionNameInput?.value?.trim() || QUICK_START_DEFAULT_NAME)
@@ -8416,7 +8493,7 @@ function ganttSegmentsMarkup(layout, timeline, showSession) {
         style="left:${(item.offset / span) * 100}%;width:${(item.dur / span) * 100}%;${paint.style}"
         title="${escapeHtml(naming ? 'Task name' : title)}"
       >
-        ${ganttSegmentNameHtml(item.task, item.index)}
+        ${ganttSegmentNameHtml(item.task, item.index, item.sessionId)}
       </div>
     `;
   }).join('');
@@ -9508,7 +9585,7 @@ function renderGanttChart() {
         style="left:${(item.offset / span) * 100}%;width:${(item.dur / span) * 100}%;${paint.style}"
         title="${escapeHtml(naming ? 'Task name' : `${done}${name} · ${range}. Right-click to complete, mark incomplete, change color, or delete.`)}"
       >
-        ${ganttSegmentNameHtml(item.task, item.index)}
+        ${ganttSegmentNameHtml(item.task, item.index, item.sessionId)}
       </div>
     `;
   }).join('');
@@ -9546,7 +9623,7 @@ function renderGanttChart() {
   });
 
   const colorNote = layout.length ? ' Right-click a task to complete it, change its color, or delete it.' : '';
-  const hint = `<p class="gantt-hint">Click or drag empty space to add a task. Double-click a task to rename it. Drop one task on another to swap. Drag a dot to change its length. Hold Option and drag a task to duplicate it.${colorNote}</p>`;
+  const hint = `<p class="gantt-hint">Click or drag empty space to add a task. Double-click a task to rename it. Drop on the middle of a task to split it, then drag left or right to place the insert. Drop on an edge to swap. Drag a dot to change its length. Hold Option and drag a task to duplicate it.${colorNote}</p>`;
   const dayScrollRatio = ganttDayScrollRatio();
 
   ganttChart.innerHTML = `
@@ -9579,10 +9656,11 @@ function renderGanttChart() {
   ganttUnscheduled.innerHTML = `
     <p class="gantt-unscheduled-label">Not scheduled</p>
     <div class="gantt-unscheduled-list">
-      ${unscheduled.map(({ task, index }) => {
+      ${unscheduled.map(({ task, index, sessionId }) => {
         const name = escapeHtml(task.text || 'Task');
         const duration = task.limitMs > 0 ? ` · ${escapeHtml(formatLimitField(task.limitMs))}` : '';
-        return `<button type="button" class="gantt-place-btn" data-task-index="${index}" title="Add to the schedule">${name}${duration}</button>`;
+        const billable = taskBillableIconHtml(task, sessionId, 'gantt-place-billable');
+        return `<button type="button" class="gantt-place-btn" data-task-index="${index}" title="Add to the schedule">${name}${billable}${duration}</button>`;
       }).join('')}
     </div>
   `;
@@ -10113,6 +10191,7 @@ function closeGanttChart(options = {}) {
 function commitGanttDurations(durs) {
   const layout = getGanttLayout();
   if (!layout.length || layout.length !== durs.length) return false;
+  noteSchedulerTasks(layout.map((entry) => entry.task));
   const timeline = getGanttTimeline();
   let offset = 0;
   let changed = false;
@@ -10148,13 +10227,16 @@ function packGanttTasksInOrder(tasks, durations, timeline) {
 
 function finishGanttEdit(changed, options = {}) {
   if (ganttTarget?.kind === 'quickStart') {
+    discardSchedulerGesture();
     renderGanttChart();
     return;
   }
   if (!changed) {
+    discardSchedulerGesture();
     renderGanttChart();
     return;
   }
+  commitSchedulerGesture();
   if (ganttTarget?.kind !== 'planned' || isGanttWeekView()) syncFreeTimeTasks();
   sortBraindumpSchedule();
   if (sprintSchedulerOpen && state.mode === 'focus') {
@@ -10187,6 +10269,7 @@ function addFreeDayTask(entry, timeline) {
   const nowOffset = nowOffsetOnTimeline(timeline);
   const latestEnd = layout.reduce((end, item) => Math.max(end, item.offset + item.dur), 0);
   const start = nowOffset == null ? latestEnd : Math.max(latestEnd, nowOffset);
+  noteSchedulerPlacement(entry.task);
   entry.task.scheduledDate = todayDateKey();
   if (start < span) {
     entry.task.windowStartMinutes = timelineClock(timeline, start);
@@ -10410,6 +10493,325 @@ function ganttSwapTargetAt(event, taskIndex) {
   return index;
 }
 
+const GANTT_SPLIT_EDGE_RATIO = 0.22;
+
+function ganttDragDayLayout(drag) {
+  if (!drag) return [];
+  if (drag.week && drag.date) {
+    const timeline = drag.timeline || timelineForDate(drag.date);
+    const entries = weekEntriesOnDate(drag.date).filter((entry) => entry.task !== drag.task);
+    return layoutForEntries(entries, timeline);
+  }
+  return drag.layout || [];
+}
+
+function ganttSplitInsertDur(drag) {
+  const span = drag?.span || 24 * 60;
+  const raw = drag?.originDur || (drag?.task?.limitMs > 0 ? taskDurationMinutes(drag.task) : 30);
+  return snappedGanttDuration(raw, span);
+}
+
+function resolveGanttSplitInsert(target, insertDur, span, desiredInsertStart) {
+  if (!target || target.task?.completed) return null;
+  const snap = ganttSnapSize(span);
+  const dur = Math.max(1, Math.round(insertDur));
+  const remaining = target.dur - dur;
+  if (remaining < snap * 2) return null;
+  const minStart = target.offset + snap;
+  const maxStart = target.offset + target.dur - dur - snap;
+  let insertStart;
+  if (desiredInsertStart == null) {
+    let leftDur = Math.round((remaining / 2) / snap) * snap;
+    leftDur = Math.max(snap, Math.min(leftDur, remaining - snap));
+    insertStart = target.offset + leftDur;
+  } else {
+    insertStart = Math.round(desiredInsertStart / snap) * snap;
+    insertStart = Math.max(minStart, Math.min(insertStart, maxStart));
+  }
+  const leftDur = insertStart - target.offset;
+  const rightDur = target.offset + target.dur - (insertStart + dur);
+  if (leftDur < snap || rightDur < snap) return null;
+  return {
+    targetIndex: target.index,
+    targetTask: target.task,
+    targetStart: target.offset,
+    targetDur: target.dur,
+    left: { start: target.offset, dur: leftDur },
+    insert: { start: insertStart, dur },
+    right: { start: insertStart + dur, dur: rightDur },
+  };
+}
+
+function ganttPointerInLayoutMiddle(event, item, drag) {
+  const lane = drag?.laneFill;
+  if (!lane || !item || !drag?.span) return false;
+  const rect = lane.getBoundingClientRect();
+  const startX = rect.left + (item.offset / drag.span) * rect.width;
+  const endX = rect.left + ((item.offset + item.dur) / drag.span) * rect.width;
+  const width = Math.max(1, endX - startX);
+  const t = (event.clientX - startX) / width;
+  return t >= GANTT_SPLIT_EDGE_RATIO && t <= (1 - GANTT_SPLIT_EDGE_RATIO);
+}
+
+function ganttPointerOverLayoutItem(event, item, drag) {
+  const lane = drag?.laneFill;
+  if (!lane || !item || !drag?.span) return false;
+  const rect = lane.getBoundingClientRect();
+  if (event.clientY < rect.top || event.clientY > rect.bottom) return false;
+  const minute = laneMinuteFromClientX(event.clientX, rect, drag.span);
+  return minute >= item.offset && minute < item.offset + item.dur;
+}
+
+function ganttSplitDesiredInsertStart(event, drag, insertDur) {
+  const lane = drag?.laneFill;
+  if (!lane || !drag?.span) return null;
+  const rect = lane.getBoundingClientRect();
+  const minute = laneMinuteFromClientX(event.clientX, rect, drag.span);
+  return minute - (insertDur / 2);
+}
+
+function ganttLayoutItemAtPointer(event, drag, skipIndex) {
+  const lane = drag?.laneFill;
+  if (!lane || !drag?.span) return null;
+  const rect = lane.getBoundingClientRect();
+  if (event.clientY < rect.top || event.clientY > rect.bottom) return null;
+  const minute = laneMinuteFromClientX(event.clientX, rect, drag.span);
+  return ganttDragDayLayout(drag).find((item) => (
+    item.index !== skipIndex
+    && item.task !== drag.task
+    && minute >= item.offset
+    && minute < item.offset + item.dur
+  )) || null;
+}
+
+function ganttSplitTargetAt(event, drag) {
+  if (!drag || !event) return null;
+  const insertDur = ganttSplitInsertDur(drag);
+  if (drag.split?.targetTask) {
+    const active = ganttDragDayLayout(drag).find((entry) => entry.task === drag.split.targetTask) || null;
+    if (active && !active.task?.completed && ganttPointerOverLayoutItem(event, active, drag)) {
+      return resolveGanttSplitInsert(
+        active,
+        insertDur,
+        drag.span,
+        ganttSplitDesiredInsertStart(event, drag, insertDur),
+      );
+    }
+  }
+  const hit = document.elementFromPoint(event.clientX, event.clientY);
+  if (hit?.closest('.gantt-joint')) return null;
+  const skipIndex = drag.duplicate || drag.mode === 'chip' ? null : drag.taskIndex;
+  const item = ganttLayoutItemAtPointer(event, drag, skipIndex);
+  if (!item || item.task?.completed) return null;
+  if (!ganttPointerInLayoutMiddle(event, item, drag)) return null;
+  return resolveGanttSplitInsert(item, insertDur, drag.span);
+}
+
+function ganttSplitLane(drag) {
+  return drag?.laneFill || ganttChart?.querySelector('.gantt-lane-fill');
+}
+
+function ganttSplitTargetSegment(split, drag) {
+  if (!split) return null;
+  const scope = drag?.root || ganttChart;
+  return scope?.querySelector(`.gantt-segment[data-task-index="${split.targetIndex}"]`)
+    || ganttChart?.querySelector(`.gantt-segment[data-task-index="${split.targetIndex}"]`);
+}
+
+function clearGanttSplitPreview() {
+  ganttChart?.querySelectorAll('.gantt-split-half, .gantt-split-slot, .gantt-split-insert').forEach((el) => el.remove());
+  ganttChart?.querySelectorAll('.gantt-segment--splitting, .gantt-segment--split-target').forEach((el) => {
+    el.classList.remove('gantt-segment--splitting', 'gantt-segment--split-target', 'gantt-segment--split-open');
+  });
+  ganttChart?.classList.remove('gantt-chart--splitting', 'gantt-chart--split-sliding');
+}
+
+function paintGanttSplitPiece(el, start, dur, span) {
+  if (!el) return;
+  el.style.left = `${(start / span) * 100}%`;
+  el.style.width = `${(dur / span) * 100}%`;
+}
+
+function ensureGanttSplitOverlay(lane, className) {
+  let el = lane.querySelector(`.${className}`);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = className;
+    lane.appendChild(el);
+  }
+  return el;
+}
+
+function paintGanttSplitPreview(drag) {
+  const split = drag?.split;
+  const lane = ganttSplitLane(drag);
+  const segment = ganttSplitTargetSegment(split, drag);
+  if (!split || !lane || !segment) {
+    clearGanttSplitPreview();
+    return;
+  }
+  const span = drag.span;
+  const timeline = drag.timeline || getGanttTimeline();
+  const reduced = schedulerMotionReduced();
+  ganttChart?.classList.add('gantt-chart--splitting');
+  ganttChart?.classList.toggle('gantt-chart--split-sliding', !!drag.splitSliding);
+  if (segment.dataset.splitCapLeft == null) {
+    segment.dataset.splitCapLeft = segment.classList.contains('gantt-segment--cap-left') ? '1' : '0';
+    segment.dataset.splitCapRight = segment.classList.contains('gantt-segment--cap-right') ? '1' : '0';
+  }
+  segment.classList.add('gantt-segment--splitting', 'gantt-segment--split-target', 'gantt-segment--cap-right');
+  segment.classList.toggle('gantt-segment--split-open', !reduced);
+  paintGanttSplitPiece(segment, split.left.start, split.left.dur, span);
+  const name = split.targetTask?.text || 'Task';
+  segment.title = `${name} · ${ganttRangeLabel(timeline, split.left.start, split.left.dur)}`;
+  fitGanttSegmentLabel(segment);
+
+  const half = ensureGanttSplitOverlay(lane, 'gantt-split-half');
+  half.className = `gantt-segment gantt-segment--free gantt-segment--cap-left gantt-segment--cap-right gantt-split-half${segment.classList.contains('gantt-segment--on-dark') ? ' gantt-segment--on-dark' : ''}${segment.classList.contains('gantt-segment--completed') ? ' gantt-segment--completed' : ''}`;
+  half.style.cssText = segment.style.cssText;
+  paintGanttSplitPiece(half, split.right.start, split.right.dur, span);
+  half.innerHTML = segment.innerHTML;
+  half.style.pointerEvents = 'none';
+
+  const slot = ensureGanttSplitOverlay(lane, 'gantt-split-slot');
+  paintGanttSplitPiece(slot, split.insert.start, split.insert.dur, span);
+
+  const insert = ensureGanttSplitOverlay(lane, 'gantt-split-insert');
+  const color = taskScheduleColor(drag.task, drag.date);
+  insert.classList.toggle('gantt-split-insert--on-dark', ganttFillNeedsLightText(color));
+  insert.style.setProperty('--gantt-fill', color);
+  insert.style.background = color;
+  insert.textContent = drag.task?.text || 'Task';
+  paintGanttSplitPiece(insert, split.insert.start, split.insert.dur, span);
+  syncGanttTimeGuides(
+    split.insert.start,
+    split.insert.dur,
+    span,
+    formatClockMinutes(timelineClock(timeline, split.insert.start)),
+    formatClockMinutes(timelineClock(timeline, split.insert.start + split.insert.dur)),
+  );
+
+  if (drag.mode === 'move' && !drag.duplicate && drag.date === drag.originDate) {
+    const dragged = ganttChart?.querySelector(`.gantt-segment[data-task-index="${drag.taskIndex}"]`);
+    if (dragged) dragged.style.opacity = '0.35';
+  }
+}
+
+function restoreGanttSplitDraggedOpacity(drag) {
+  if (drag?.taskIndex == null) return;
+  const dragged = ganttChart?.querySelector(`.gantt-segment[data-task-index="${drag.taskIndex}"]`);
+  if (dragged && !dragged.classList.contains('gantt-segment--lifting')) dragged.style.opacity = '';
+}
+
+function restoreGanttSplitTargetPaint(drag) {
+  const split = drag?.split;
+  const segment = ganttSplitTargetSegment(split, drag);
+  if (!split || !segment) return;
+  const timeline = drag.timeline || getGanttTimeline();
+  paintGanttSegmentAt(segment, split.targetStart, split.targetDur, drag.span, timeline);
+  segment.classList.toggle('gantt-segment--cap-left', segment.dataset.splitCapLeft === '1');
+  segment.classList.toggle('gantt-segment--cap-right', segment.dataset.splitCapRight === '1');
+  delete segment.dataset.splitCapLeft;
+  delete segment.dataset.splitCapRight;
+}
+
+function applyGanttSplitHover(event, drag) {
+  const split = ganttSplitTargetAt(event, drag);
+  if (!split) {
+    if (drag.split) {
+      restoreGanttSplitTargetPaint(drag);
+      clearGanttSplitPreview();
+      restoreGanttSplitDraggedOpacity(drag);
+      if (drag.week && drag.date && drag.originDate && drag.date !== drag.originDate) {
+        ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => {
+          ghost.style.visibility = '';
+        });
+      }
+    }
+    drag.split = null;
+    drag.splitSliding = false;
+    return false;
+  }
+  const sliding = !!drag.split;
+  drag.split = split;
+  drag.splitSliding = sliding;
+  drag.swapIndex = null;
+  drag.placements = null;
+  paintGanttSwapTarget(null);
+  if (drag.mode !== 'chip' && !drag.duplicate && drag.date === drag.originDate) {
+    drag.next = { start: drag.originStart, dur: drag.originDur };
+  } else {
+    drag.next = { start: split.insert.start, dur: split.insert.dur };
+  }
+  return true;
+}
+
+async function copyGanttTaskAttachments(task) {
+  if (!task?.attachments?.length) return;
+  try {
+    const result = await window.slashIt.copyTaskAttachments(task.attachments);
+    if (result?.attachments?.length) task.attachments = result.attachments;
+    else delete task.attachments;
+  } catch (err) {
+    console.error('Split attachment copy failed:', err);
+    delete task.attachments;
+  }
+}
+
+function placeGanttTaskAt(task, timeline, date, start, dur) {
+  task.scheduledDate = date;
+  task.windowStartMinutes = timelineClock(timeline, start);
+  task.limitMs = Math.max(1, dur) * 60000;
+}
+
+async function commitGanttSplitInsert(drag) {
+  const split = drag?.split;
+  if (!split?.targetTask || !drag.date) return false;
+  const timeline = drag.timeline || (drag.week ? timelineForDate(drag.date) : getGanttTimeline());
+  const targetEntry = getGanttEntries().find((entry) => entry.task === split.targetTask);
+  if (!targetEntry) return false;
+  const rightCopy = cloneScheduledTaskDuplicate(split.targetTask, targetEntry);
+  placeGanttTaskAt(rightCopy, timeline, drag.date, split.right.start, split.right.dur);
+  await copyGanttTaskAttachments(rightCopy);
+
+  let inserted = drag.task;
+  if (drag.duplicate) {
+    const sourceEntry = ganttEntryByIndex(drag.taskIndex)
+      || getGanttEntries().find((item) => item.task === drag.task);
+    if (!sourceEntry) return false;
+    inserted = cloneScheduledTaskDuplicate(drag.task, sourceEntry);
+    await copyGanttTaskAttachments(inserted);
+    const storedInsert = insertDuplicatedGanttTask(drag.task, inserted, sourceEntry);
+    if (!storedInsert) return false;
+    inserted = storedInsert;
+    noteSchedulerDuplicate(inserted);
+  }
+
+  if (!drag.duplicate) noteSchedulerPlacement(inserted);
+  noteSchedulerPlacement(split.targetTask);
+  placeGanttTaskAt(split.targetTask, timeline, drag.date, split.left.start, split.left.dur);
+  placeGanttTaskAt(inserted, timeline, drag.date, split.insert.start, split.insert.dur);
+  const storedRight = insertDuplicatedGanttTask(split.targetTask, rightCopy, targetEntry);
+  if (!storedRight) return false;
+  noteSchedulerCreate(storedRight);
+  return true;
+}
+
+function animateGanttSplit(drag, done) {
+  if (schedulerMotionReduced()) {
+    done();
+    return;
+  }
+  paintGanttSplitPreview(drag);
+  const insert = ganttSplitLane(drag)?.querySelector('.gantt-split-insert');
+  insert?.classList.add('gantt-split-insert--drop');
+  ganttChart?.classList.add('gantt-chart--split-dropping');
+  window.setTimeout(() => {
+    ganttChart?.classList.remove('gantt-chart--split-dropping');
+    done();
+  }, 280);
+}
+
 function aheadShrinkKeep(dur, span) {
   return Math.min(ganttSnapSize(span), Math.max(1, dur));
 }
@@ -10553,6 +10955,15 @@ function onFreeGanttPointerMove(e) {
             || { start: Math.max(0, Math.min(desired, Math.max(0, drag.span - snap))), dur: Math.min(dur, drag.span) };
         }
       }
+      if (applyGanttSplitHover(e, drag)) {
+        if (drag.duplicate) paintGanttDuplicateDrag();
+        else paintWeekMoveGhost();
+        ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => {
+          ghost.style.visibility = 'hidden';
+        });
+        paintGanttSplitPreview(drag);
+        return;
+      }
       if (drag.duplicate) paintGanttDuplicateDrag();
       else paintWeekMoveGhost();
       return;
@@ -10561,6 +10972,18 @@ function onFreeGanttPointerMove(e) {
   const dxMin = ((e.clientX - drag.startX) / drag.trackWidth) * drag.span;
   const snap = ganttSnapSize(drag.span);
   if (drag.mode === 'move') {
+    if (applyGanttSplitHover(e, drag)) {
+      if (drag.duplicate) {
+        paintGanttDuplicateDrag();
+        ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => {
+          ghost.style.visibility = 'hidden';
+        });
+      } else {
+        paintFreeGanttDrag();
+      }
+      paintGanttSplitPreview(drag);
+      return;
+    }
     if (drag.duplicate) {
       placeGanttDuplicateNext(drag, drag.originStart + dxMin);
     } else {
@@ -10589,6 +11012,9 @@ function onFreeGanttPointerMove(e) {
       }
     }
   } else if (drag.mode === 'resize-end') {
+    drag.split = null;
+    drag.splitSliding = false;
+    clearGanttSplitPreview();
     drag.swapIndex = null;
     paintGanttSwapTarget(null);
     let dur = Math.round((drag.originDur + dxMin) / snap) * snap;
@@ -10599,6 +11025,9 @@ function onFreeGanttPointerMove(e) {
       ? { start: self.start, dur: self.dur }
       : { start: drag.originStart, dur: drag.originDur };
   } else {
+    drag.split = null;
+    drag.splitSliding = false;
+    clearGanttSplitPreview();
     drag.swapIndex = null;
     paintGanttSwapTarget(null);
     let start = Math.round((drag.originStart + dxMin) / snap) * snap;
@@ -10663,6 +11092,9 @@ function endGanttDrag() {
   ganttChart?.querySelectorAll('.gantt-segment--swap-target, .gantt-segment--lifting').forEach((el) => {
     el.classList.remove('gantt-segment--swap-target', 'gantt-segment--lifting');
   });
+  restoreGanttSplitTargetPaint(ganttDrag);
+  restoreGanttSplitDraggedOpacity(ganttDrag);
+  clearGanttSplitPreview();
   ganttChart?.classList.remove('gantt-chart--duplicating');
   ganttDrag = null;
 }
@@ -10677,6 +11109,7 @@ function commitFreeGanttDrag(drag) {
   if (entry.task.limitMs === limitMs && entry.task.windowStartMinutes === start && entry.task.scheduledDate === date) {
     return false;
   }
+  noteSchedulerPlacement(entry.task);
   entry.task.limitMs = limitMs;
   entry.task.windowStartMinutes = start;
   entry.task.scheduledDate = date;
@@ -10704,6 +11137,7 @@ function commitGanttPlacements(placements, drag) {
     if (entry.task.limitMs === limitMs && entry.task.windowStartMinutes === start && entry.task.scheduledDate === date) {
       return;
     }
+    noteSchedulerPlacement(entry.task);
     entry.task.limitMs = limitMs;
     entry.task.windowStartMinutes = start;
     entry.task.scheduledDate = date;
@@ -10854,6 +11288,10 @@ function onGanttPointerUp(e) {
       if (drag.row) drag.row.draggable = true;
       return;
     }
+    if (drag.split) {
+      void commitGanttSplitDrop(drag);
+      return;
+    }
     if (drag.templateSource) {
       void commitTemplateChipDrop(drag);
       return;
@@ -10869,6 +11307,14 @@ function onGanttPointerUp(e) {
     finishGanttEdit(false);
     playClickSound();
     scheduleGanttSegmentDetail(drag.taskIndex);
+    return;
+  }
+  if (drag.split) {
+    if (drag.duplicate && !drag.moved) {
+      drag.moved = Math.abs(e.clientX - drag.startX) > 4
+        || Math.abs(e.clientY - (drag.startY ?? e.clientY)) > 4;
+    }
+    void commitGanttSplitDrop(drag);
     return;
   }
   if (drag.duplicate) {
@@ -10990,6 +11436,8 @@ function onFreeGanttPointerDown(e) {
     next: { start: item.offset, dur: item.dur },
     placements: null,
     swapIndex: null,
+    split: null,
+    splitSliding: false,
   };
   if (!joint && !duplicate) paintFreeGanttDrag();
   document.addEventListener('pointermove', onGanttPointerMove);
@@ -11166,14 +11614,20 @@ function ganttSegmentPaint(task) {
   return { className: lightText, style: `--gantt-fill:${color};background:${color};` };
 }
 
-function ganttSegmentNameHtml(task, index) {
+function taskBillableIconHtml(task, sessionId, className) {
+  if (!taskBillableIconIsActive(task, sessionId)) return '';
+  return `<span class="${className}" aria-hidden="true">$</span>`;
+}
+
+function ganttSegmentNameHtml(task, index, sessionId) {
   if (ganttRenameTaskIndex === index) {
     return `<input class="gantt-create-input" type="text" maxlength="120" aria-label="Task name" value="${escapeHtml(task.text || '')}" />`;
   }
   const check = task?.completed
     ? '<span class="gantt-segment-check" aria-hidden="true">✓</span>'
     : '';
-  return `<span class="gantt-segment-label">${check}<span class="gantt-segment-name">${escapeHtml(task.text || 'Task')}</span>${taskSubtaskBadgeHtml(task)}</span>`;
+  const billable = taskBillableIconHtml(task, sessionId, 'gantt-segment-billable');
+  return `<span class="gantt-segment-label">${check}<span class="gantt-segment-name">${escapeHtml(task.text || 'Task')}</span>${billable}${taskSubtaskBadgeHtml(task)}</span>`;
 }
 
 function ganttCreateDraftMarkup(span, date) {
@@ -11237,13 +11691,19 @@ function commitGanttCreateDraft(name) {
   }
   const timeline = draft.timeline || getGanttTimeline();
   const date = draft.date || todayDateKey();
+  const createdAt = Date.now();
   insertGanttCreatedTask({
     text,
     limitMs: draft.dur * 60000,
     windowStartMinutes: timelineClock(timeline, draft.start),
     scheduledDate: date,
-    createdAt: Date.now(),
+    createdAt,
   });
+  const createdTask = [
+    ...(state.sessionTasks || []),
+    ...state.plannedSessions.flatMap((session) => session.tasks || []),
+  ].find((task) => task?.createdAt === createdAt);
+  noteSchedulerCreate(createdTask);
   const peers = (draft.date ? weekEntriesOnDate(draft.date) : getGanttEntries())
     .map((item) => item.task)
     .filter((task) => taskOffsetOnTimeline(task, timeline) != null);
@@ -11287,6 +11747,7 @@ function commitGanttRename(name) {
     renderGanttChart();
     return;
   }
+  noteSchedulerRename(entry.task, entry.task.text);
   entry.task.text = text;
   finishGanttEdit(true);
 }
@@ -11671,14 +12132,21 @@ function returnGanttTaskToSession() {
   if (entry.store === 'queue') {
     const moved = toBraindumpTaskFromSession(task);
     clearTaskSchedule(moved);
-    if (!removeQueueTask(task)) return;
+    noteSchedulerDelete(task);
+    if (!removeQueueTask(task)) {
+      discardSchedulerGesture();
+      return;
+    }
     session.tasks.push(moved);
+    noteSchedulerCreate(moved);
   } else if (session.tasks.includes(task)) {
+    noteSchedulerPlacement(task);
     clearTaskSchedule(task);
   } else {
     return;
   }
   state.expandedSessionIds.add(session.id);
+  commitSchedulerGesture();
   refreshAfterGanttTaskChange();
 }
 
@@ -11695,18 +12163,24 @@ function deleteGanttTask() {
     return;
   }
   const fromQueue = entry.store === 'queue';
-  void (async () => {
-    await cleanupTaskAttachments(task);
-    if (fromQueue) {
-      if (!removeQueueTask(task)) return;
-    } else {
-      const liveIndex = tasks.indexOf(task);
-      if (liveIndex < 0) return;
-      tasks.splice(liveIndex, 1);
-      state.selectedTasks.delete(task);
+  noteSchedulerDelete(task);
+  deferAttachmentCleanup(task);
+  if (fromQueue) {
+    if (!removeQueueTask(task)) {
+      discardSchedulerGesture();
+      return;
     }
-    refreshAfterGanttTaskChange();
-  })();
+  } else {
+    const liveIndex = tasks.indexOf(task);
+    if (liveIndex < 0) {
+      discardSchedulerGesture();
+      return;
+    }
+    tasks.splice(liveIndex, 1);
+    state.selectedTasks.delete(task);
+  }
+  commitSchedulerGesture();
+  refreshAfterGanttTaskChange();
 }
 
 function completeGanttTask() {
@@ -12001,9 +12475,30 @@ function captureSchedulerPlacement(task) {
   };
 }
 
+function schedulerUndoEnabled() {
+  return state.mode !== 'edit';
+}
+
 function noteSchedulerPlacement(task) {
-  if (!task || state.mode === 'edit') return;
-  schedulerPlacementUndo.push(captureSchedulerPlacement(task));
+  if (!task || !schedulerUndoEnabled()) return;
+  schedulerPlacementGesture.push(captureSchedulerPlacement(task));
+}
+
+function noteSchedulerTasks(tasks) {
+  (tasks || []).forEach((task) => noteSchedulerPlacement(task));
+}
+
+function commitSchedulerGesture() {
+  if (!schedulerUndoEnabled() || !schedulerPlacementGesture.length) {
+    schedulerPlacementGesture = [];
+    return;
+  }
+  schedulerPlacementUndo.push({ batch: schedulerPlacementGesture });
+  schedulerPlacementGesture = [];
+}
+
+function discardSchedulerGesture() {
+  schedulerPlacementGesture = [];
 }
 
 function schedulerPlacementMembership(task) {
@@ -12017,18 +12512,74 @@ function schedulerPlacementMembership(task) {
 }
 
 function noteSchedulerDuplicate(task) {
-  if (!task || state.mode === 'edit') return;
-  schedulerPlacementUndo.push({
+  if (!task || !schedulerUndoEnabled()) return;
+  schedulerPlacementGesture.push({
     duplicate: true,
     task,
     membership: schedulerPlacementMembership(task),
   });
 }
 
+function noteSchedulerCreate(task) {
+  if (!task || !schedulerUndoEnabled()) return;
+  schedulerPlacementGesture.push({
+    create: true,
+    task,
+    membership: schedulerPlacementMembership(task),
+  });
+}
+
+function noteSchedulerRename(task, previousText) {
+  if (!task || !schedulerUndoEnabled()) return;
+  schedulerPlacementGesture.push({
+    rename: true,
+    task,
+    text: previousText,
+  });
+}
+
+function noteSchedulerDelete(task) {
+  if (!task || !schedulerUndoEnabled()) return;
+  schedulerPlacementGesture.push({
+    deleted: true,
+    task: structuredClone(task),
+    membership: schedulerPlacementMembership(task),
+  });
+}
+
+function restoreDeletedSchedulerTask(entry) {
+  const task = entry?.task;
+  const membership = entry?.membership;
+  if (!task || !membership) return;
+  if (membership.store === 'planned') {
+    const session = getPlannedSession(membership.sessionId);
+    if (!session || session.tasks.includes(task)) return;
+    const index = Math.max(0, Math.min(membership.index, session.tasks.length));
+    session.tasks.splice(index, 0, task);
+    return;
+  }
+  if (membership.store === 'queue' && !state.sessionTasks.includes(task)) {
+    const index = Math.max(0, Math.min(membership.index, state.sessionTasks.length));
+    state.sessionTasks.splice(index, 0, task);
+  }
+}
+
 function restoreSchedulerPlacement(entry) {
+  if (entry?.batch) {
+    [...entry.batch].reverse().forEach((item) => restoreSchedulerPlacement(item));
+    return;
+  }
+  if (entry?.rename) {
+    if (entry.task) entry.task.text = entry.text;
+    return;
+  }
+  if (entry?.deleted) {
+    restoreDeletedSchedulerTask(entry);
+    return;
+  }
   const task = entry?.task;
   if (!task) return;
-  if (entry.duplicate) {
+  if (entry.duplicate || entry.create) {
     const membership = schedulerPlacementMembership(task) || entry.membership;
     if (membership?.store === 'planned') {
       const session = getPlannedSession(membership.sessionId);
@@ -12157,6 +12708,34 @@ function commitWeekMove(drag) {
   return true;
 }
 
+async function commitGanttSplitDrop(drag) {
+  if (!drag?.moved || !drag.split || !drag.date) {
+    finishGanttEdit(false);
+    return;
+  }
+  if (drag.mode === 'chip' && drag.templateSource) {
+    const task = await cloneTemplateTask(drag.templateSource.templateId, drag.templateSource.taskIndex);
+    if (!task) {
+      finishGanttEdit(false);
+      return;
+    }
+    drag.task = task;
+  }
+  const finishSplit = async () => {
+    const changed = await commitGanttSplitInsert(drag);
+    finishGanttEdit(changed, { schedulerDrop: true });
+  };
+  if (schedulerMotionReduced()) {
+    await finishSplit();
+    return;
+  }
+  ganttSwapAnimating = true;
+  animateGanttSplit(drag, () => {
+    ganttSwapAnimating = false;
+    void finishSplit();
+  });
+}
+
 async function commitTemplateChipDrop(drag) {
   if (!drag.moved || !drag.date || !drag.next || !drag.templateSource) {
     finishGanttEdit(false);
@@ -12200,6 +12779,9 @@ function onGanttChipPointerMove(e) {
   if (!row) {
     drag.date = null;
     drag.next = null;
+    drag.split = null;
+    drag.splitSliding = false;
+    clearGanttSplitPreview();
     ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => ghost.remove());
     return;
   }
@@ -12211,6 +12793,14 @@ function onGanttChipPointerMove(e) {
   const dur = snappedGanttDuration(drag.originDur, drag.span);
   drag.next = nearestGapPlacement(desired, dur, drag.intervals || [], drag.span)
     || { start: Math.max(0, Math.min(desired, Math.max(0, drag.span - snap))), dur: Math.min(dur, drag.span) };
+  if (applyGanttSplitHover(e, drag)) {
+    paintWeekMoveGhost();
+    ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => {
+      ghost.style.visibility = 'hidden';
+    });
+    paintGanttSplitPreview(drag);
+    return;
+  }
   paintWeekMoveGhost();
 }
 
@@ -12284,6 +12874,8 @@ function onGanttChipPointerDown(e) {
     moved: false,
     date: null,
     next: null,
+    split: null,
+    splitSliding: false,
     row,
   };
   document.addEventListener('pointermove', onGanttPointerMove);
@@ -13062,8 +13654,12 @@ function renderSessionWindowControl(session) {
 }
 
 function renderSessionEarningsBadge(session) {
-  if (!session.hourlyRateEnabled || !session.hourlyRate) return '';
   if (!hasPlannedSessionQueueTasks(session.id)) return '';
+  const sessionBillable = !!(session.hourlyRateEnabled && session.hourlyRate);
+  const taskBillable = state.sessionTasks.some((task) => (
+    getTaskOwningSessionId(task) === session.id && isTaskBillable(task)
+  ));
+  if (!sessionBillable && !taskBillable) return '';
   const earnings = getPlannedSessionQueueEarnings(session.id);
   return `<span class="session-earnings-badge" title="Earnings from queued tasks">${escapeHtml(formatCurrency(earnings))}</span>`;
 }
@@ -13285,6 +13881,8 @@ let undoStack = [];
 let redoStack = [];
 let lastUndoableSnapshot = null;
 let isApplyingUndoRedo = false;
+let deferredAttachmentDeletes = [];
+let schedulerPlacementGesture = [];
 
 function captureUndoSnapshot() {
   return {
@@ -13306,10 +13904,70 @@ function undoSnapshotsEqual(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function collectAttachmentIdsFromTask(task, ids) {
+  normalizeTaskAttachments(task?.attachments).forEach((attachment) => {
+    if (attachment?.id) ids.add(attachment.id);
+  });
+}
+
+function collectAttachmentIdsFromSessions(sessions, ids) {
+  (sessions || []).forEach((session) => {
+    (session?.tasks || []).forEach((task) => collectAttachmentIdsFromTask(task, ids));
+  });
+}
+
+function collectAttachmentIdsFromSnapshot(snapshot, ids) {
+  if (!snapshot) return;
+  (snapshot.sessionTasks || []).forEach((task) => collectAttachmentIdsFromTask(task, ids));
+  collectAttachmentIdsFromSessions(snapshot.plannedSessions, ids);
+  collectAttachmentIdsFromSessions(snapshot.archivedPlannedSessions, ids);
+  (snapshot.listTemplates || []).forEach((template) => {
+    (template?.tasks || []).forEach((task) => collectAttachmentIdsFromTask(task, ids));
+  });
+}
+
+function collectReferencedAttachmentIds() {
+  const ids = new Set();
+  state.sessionTasks.forEach((task) => collectAttachmentIdsFromTask(task, ids));
+  collectAttachmentIdsFromSessions(state.plannedSessions, ids);
+  collectAttachmentIdsFromSessions(state.archivedPlannedSessions, ids);
+  (state.listTemplates || []).forEach((template) => {
+    (template?.tasks || []).forEach((task) => collectAttachmentIdsFromTask(task, ids));
+  });
+  collectAttachmentIdsFromSnapshot(lastUndoableSnapshot, ids);
+  undoStack.forEach((snapshot) => collectAttachmentIdsFromSnapshot(snapshot, ids));
+  redoStack.forEach((snapshot) => collectAttachmentIdsFromSnapshot(snapshot, ids));
+  return ids;
+}
+
+function deferAttachmentCleanup(taskOrAttachments) {
+  const attachments = Array.isArray(taskOrAttachments)
+    ? taskOrAttachments
+    : normalizeTaskAttachments(taskOrAttachments?.attachments);
+  attachments.forEach((attachment) => {
+    if (attachment?.id) deferredAttachmentDeletes.push(attachment);
+  });
+}
+
+function purgeDeferredAttachments() {
+  if (!deferredAttachmentDeletes.length) return;
+  const referenced = collectReferencedAttachmentIds();
+  const keep = [];
+  const seen = new Set();
+  deferredAttachmentDeletes.forEach((attachment) => {
+    if (!attachment?.id || seen.has(attachment.id)) return;
+    seen.add(attachment.id);
+    if (referenced.has(attachment.id)) keep.push(attachment);
+    else void window.slashIt?.removeTaskAttachmentFile?.(attachment);
+  });
+  deferredAttachmentDeletes = keep;
+}
+
 function resetUndoHistory() {
   undoStack = [];
   redoStack = [];
   lastUndoableSnapshot = captureUndoSnapshot();
+  purgeDeferredAttachments();
 }
 
 function applyUndoSnapshot(snapshot) {
@@ -13345,6 +14003,65 @@ function applyUndoSnapshot(snapshot) {
   }
 }
 
+function findTaskDetailLocation(pending) {
+  if (!pending) return null;
+  const createdAt = pending.createdAt;
+  const preferred = [];
+  if (pending.listId) preferred.push(pending.listId);
+  preferred.push('session', ...getAllPlannedListIds());
+  const seen = new Set();
+  for (const listId of preferred) {
+    if (!listId || seen.has(listId)) continue;
+    seen.add(listId);
+    const tasks = getTasksForList(listId);
+    if (!tasks) continue;
+    if (typeof createdAt === 'number') {
+      const taskIndex = tasks.findIndex((task) => task?.createdAt === createdAt);
+      if (taskIndex >= 0) return { listId, taskIndex, task: tasks[taskIndex] };
+    }
+  }
+  if (pending.listId != null && Number.isInteger(pending.taskIndex)) {
+    const task = getTasksForList(pending.listId)?.[pending.taskIndex];
+    if (task && (typeof createdAt !== 'number' || task.createdAt === createdAt)) {
+      return { listId: pending.listId, taskIndex: pending.taskIndex, task };
+    }
+  }
+  return null;
+}
+
+function fillTaskDetailModal(listId, taskIndex, { focus = false } = {}) {
+  const task = getTasksForList(listId)?.[taskIndex];
+  if (!task) return false;
+  pendingTaskDetail = { listId, taskIndex, createdAt: task.createdAt };
+  taskDetailSessionBadge.textContent = getTaskDetailSessionLabel(listId, task);
+  taskDetailNameInput.value = task.text;
+  taskDetailLimitInput.value = formatLimitField(task.limitMs);
+  taskDetailNotesInput.value = task.notes || '';
+  renderTaskDetailBillable(listId, task);
+  renderTaskDetailSubtasks(task);
+  renderTaskDetailAttachments(task);
+  populateTaskDetailMoveSelect(listId);
+  populateTaskDetailTemplateSelect();
+  updateTaskDetailLinkPreviews(task.notes || '');
+  if (focus) {
+    requestAnimationFrame(() => {
+      if (taskDetailModal.classList.contains('hidden')) return;
+      taskDetailNameInput.focus();
+    });
+  }
+  return true;
+}
+
+function syncTaskDetailAfterUndoRedo() {
+  if (!isTaskDetailModalOpen() || !pendingTaskDetail) return;
+  const found = findTaskDetailLocation(pendingTaskDetail);
+  if (!found) {
+    closeTaskDetailModal({ save: false });
+    return;
+  }
+  fillTaskDetailModal(found.listId, found.taskIndex);
+}
+
 function refreshViewsAfterUndoRedo() {
   hideAllContextMenus();
   hideTemplateAutocomplete();
@@ -13362,8 +14079,11 @@ function refreshViewsAfterUndoRedo() {
     renderTemplatesModal();
   }
   if (ganttTarget && ganttModal && !ganttModal.classList.contains('hidden')) {
+    syncGanttTitle();
+    syncGanttWindowControls();
     renderGanttChart();
   }
+  syncTaskDetailAfterUndoRedo();
 }
 
 function undoLastAction() {
@@ -13392,70 +14112,154 @@ function redoLastAction() {
   return true;
 }
 
-function isUndoRedoShortcutBlocked() {
-  if (state.mode !== 'edit') return true;
-  if (isTaskInputFocused()) return true;
+function isConfirmUndoBlocked() {
   if (!licenseModal.classList.contains('hidden') && !isAppLicensed()) return true;
   if (!clearSessionModal.classList.contains('hidden')) return true;
   if (!deleteSessionForeverModal.classList.contains('hidden')) return true;
   if (!archiveSessionModal.classList.contains('hidden')) return true;
-  if (!billableModal.classList.contains('hidden')) return true;
-  if (!sessionWindowModal.classList.contains('hidden')) return true;
-  if (!ganttModal.classList.contains('hidden')) return true;
-  if (!quickStartModal?.classList.contains('hidden')) return true;
-  if (!completeTaskModal.classList.contains('hidden')) return true;
-  if (!saveTemplateModal.classList.contains('hidden')) return true;
-  if (!createSessionFilterModal?.classList.contains('hidden')) return true;
-  if (isTaskDetailModalOpen()) return true;
+  if (deleteHistoryModal && !deleteHistoryModal.classList.contains('hidden')) return true;
+  if (deleteSessionFilterModal && !deleteSessionFilterModal.classList.contains('hidden')) return true;
   if (isOnboardingOpen()) return true;
   return false;
 }
 
-function undoOpenSchedulerDrop() {
-  if (schedulerPlacementUndo.length) {
-    restoreSchedulerPlacement(schedulerPlacementUndo.pop());
-    if (ganttTarget) {
-      syncGanttTitle();
-      syncGanttWindowControls();
-      renderGanttChart();
-    }
-    if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
-    else if (sprintSchedulerOpen && state.mode === 'focus') renderFocusView();
-    persist({ skipUndoCheckpoint: true });
-    return true;
+function isFormModalUndoBlocked() {
+  if (!billableModal.classList.contains('hidden')) return true;
+  if (!sessionWindowModal.classList.contains('hidden')) return true;
+  if (!quickStartModal?.classList.contains('hidden')) return true;
+  if (!completeTaskModal.classList.contains('hidden')) return true;
+  if (!saveTemplateModal.classList.contains('hidden')) return true;
+  if (!createSessionFilterModal?.classList.contains('hidden')) return true;
+  return false;
+}
+
+function isUndoRedoShortcutBlocked() {
+  if (isConfirmUndoBlocked() || isFormModalUndoBlocked()) return true;
+  const ganttOpen = !!(ganttModal && !ganttModal.classList.contains('hidden'));
+  if (state.mode !== 'edit' && !ganttOpen) return true;
+  return false;
+}
+
+function focusedEditableElement() {
+  const active = document.activeElement;
+  if (!active) return null;
+  if (active.isContentEditable) return active;
+  if (active.matches?.('input, textarea')) return active;
+  return null;
+}
+
+function addFormHasUncommittedText(active) {
+  const form = active.closest?.('.session-add-task-form') || active.parentElement;
+  const taskInput = form?.querySelector?.('.session-add-task-input');
+  const limitInput = form?.querySelector?.('.session-add-limit-input');
+  return !!(taskInput?.value.trim() || limitInput?.value.trim());
+}
+
+function ganttNamingFieldIsDirty(active) {
+  if (ganttCreateDraft || sideEventDraft) return !!active.value.trim();
+  if (ganttRenameTaskIndex != null) {
+    const entry = ganttEntryByIndex(ganttRenameTaskIndex);
+    return active.value.trim() !== String(entry?.task?.text || '').trim();
   }
-  const top = undoStack[undoStack.length - 1];
-  if (!top?.schedulerDrop) return false;
-  const undone = undoLastAction();
-  if (!undone || !ganttTarget) return undone;
-  syncGanttTitle();
-  syncGanttWindowControls();
-  renderGanttChart();
+  if (sideEventRenameId) {
+    const event = sideEventById(sideEventRenameId);
+    return active.value.trim() !== String(event?.text || '').trim();
+  }
   return true;
 }
 
-function schedulerShortcutFieldFocused() {
-  if (isTaskInputFocused()) return true;
-  const active = document.activeElement;
-  return !!(active?.matches?.('input, textarea, select') || active?.isContentEditable);
+function taskDetailFieldIsDirty(active) {
+  const target = getTaskDetailTarget();
+  if (!target) return !!String(active.value || '').trim();
+  if (active === taskDetailNameInput) {
+    return active.value.trim() !== String(target.task.text || '').trim();
+  }
+  if (active === taskDetailLimitInput) {
+    return active.value.trim() !== formatLimitField(target.task.limitMs);
+  }
+  if (active === taskDetailBillableRateInput) {
+    return active.value.trim() !== formatHourlyRateField(target.task.hourlyRate);
+  }
+  if (active === taskDetailNotesInput) {
+    return active.value !== (target.task.notes || '');
+  }
+  if (active.matches?.('.task-detail-subtask-name')) {
+    const id = active.closest('[data-subtask-id]')?.dataset.subtaskId;
+    const item = target.task.subtasks?.find((subtask) => subtask?.id === id);
+    return active.value.trim() !== String(item?.text || '').trim();
+  }
+  return true;
+}
+
+function focusedFieldHasUncommittedText() {
+  const active = focusedEditableElement();
+  if (!active) return false;
+  if (active.isContentEditable) return true;
+  if (active.matches?.('.session-add-task-input, .session-add-limit-input')) {
+    return addFormHasUncommittedText(active);
+  }
+  if (active.matches?.('.gantt-create-input, .gantt-side-input')) {
+    return ganttNamingFieldIsDirty(active);
+  }
+  if (isTaskDetailModalOpen() && active.closest?.('#task-detail-modal')) {
+    return taskDetailFieldIsDirty(active);
+  }
+  if (active.matches?.('.task-text-input, .task-limit-input, .planned-session-name-input')) {
+    return active.value !== (active.defaultValue ?? '');
+  }
+  return true;
+}
+
+function undoOpenSchedulerDrop() {
+  if (!schedulerPlacementUndo.length) return false;
+  restoreSchedulerPlacement(schedulerPlacementUndo.pop());
+  if (ganttTarget) {
+    syncGanttTitle();
+    syncGanttWindowControls();
+    renderGanttChart();
+  }
+  if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
+  else if (sprintSchedulerOpen && state.mode === 'focus') renderFocusView();
+  persist({ skipUndoCheckpoint: true });
+  return true;
+}
+
+function performAppUndo() {
+  if (isShortcutRecording()) return false;
+  if (focusedFieldHasUncommittedText()) {
+    document.execCommand('undo');
+    return false;
+  }
+  if (isUndoRedoShortcutBlocked()) return false;
+  const ganttOpen = !!(ganttModal && !ganttModal.classList.contains('hidden'));
+  if (ganttOpen && state.mode !== 'edit') return undoOpenSchedulerDrop();
+  return undoLastAction();
+}
+
+function performAppRedo() {
+  if (isShortcutRecording()) return false;
+  if (focusedFieldHasUncommittedText()) {
+    document.execCommand('redo');
+    return false;
+  }
+  if (isUndoRedoShortcutBlocked()) return false;
+  const ganttOpen = !!(ganttModal && !ganttModal.classList.contains('hidden'));
+  if (ganttOpen && state.mode !== 'edit') return false;
+  return redoLastAction();
 }
 
 function handleUndoRedoShortcuts(e) {
   if (isShortcutRecording()) return;
-  if (ganttModal && !ganttModal.classList.contains('hidden')) {
-    if (!matchesShortcut(e, 'undo') || schedulerShortcutFieldFocused()) return;
-    e.preventDefault();
-    e.stopPropagation();
-    undoOpenSchedulerDrop();
-    return;
-  }
+  const isUndo = matchesShortcut(e, 'undo');
+  const isRedo = matchesShortcut(e, 'redo');
+  if (!isUndo && !isRedo) return;
+  if (focusedFieldHasUncommittedText()) return;
   if (isUndoRedoShortcutBlocked()) return;
-  if (!matchesShortcut(e, 'redo') && !matchesShortcut(e, 'undo')) return;
 
   e.preventDefault();
   e.stopPropagation();
-  if (matchesShortcut(e, 'redo')) redoLastAction();
-  else undoLastAction();
+  if (isRedo) performAppRedo();
+  else performAppUndo();
 }
 
 let lastPersistedLogo = null;
@@ -13638,6 +14442,7 @@ function persist(options = {}) {
       undoStack.push(lastUndoableSnapshot);
       if (undoStack.length > MAX_UNDO_STACK) undoStack.shift();
       redoStack = [];
+      purgeDeferredAttachments();
     }
     lastUndoableSnapshot = currentUndoable;
     return commitPersist({ ...options, progressOnly: false });
@@ -13661,7 +14466,30 @@ function normalizeInvoiceSettings(settings) {
     businessName: typeof source.businessName === 'string' ? source.businessName.trim() : '',
     email: typeof source.email === 'string' ? source.email.trim() : '',
     address: typeof source.address === 'string' ? source.address.trim() : '',
+    defaultHourlyRate: parseHourlyRate(source.defaultHourlyRate),
+    defaultBillableRoundMinutes: normalizeBillableRoundMinutes(source.defaultBillableRoundMinutes),
+    defaultBillableRoundScope: normalizeBillableRoundScope(source.defaultBillableRoundScope),
   };
+}
+
+function getProfileBillableDefaults() {
+  const settings = normalizeInvoiceSettings(state.invoiceSettings);
+  return {
+    rate: settings.defaultHourlyRate,
+    roundMinutes: settings.defaultBillableRoundMinutes,
+    roundScope: settings.defaultBillableRoundScope,
+  };
+}
+
+function applyProfileBillableDefaults(target) {
+  if (!target) return;
+  const defaults = getProfileBillableDefaults();
+  const hadRate = parseHourlyRate(target.hourlyRate) > 0;
+  if (!hadRate && defaults.rate > 0) {
+    target.hourlyRate = defaults.rate;
+    target.billableRoundMinutes = defaults.roundMinutes;
+    target.billableRoundScope = defaults.roundScope;
+  }
 }
 
 function showView(mode) {
@@ -13875,7 +14703,7 @@ function getArchiveTotalMs() {
 
 function buildHistoryTaskEntry(task, durationMs) {
   const sessionId = task.sourceSessionId || BRAINDUMP_SESSION_ID;
-  const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(sessionId);
+  const { enabled, rate, roundMinutes, roundScope } = getTaskRateSettings(task, sessionId);
   const entry = {
     text: task.text,
     status: 'completed',
@@ -13910,9 +14738,20 @@ function recordDashboardTaskToHistory(taskData) {
     sourceSessionName,
     durationMs,
     billableDurationMs,
+    hourlyRateEnabled,
+    hourlyRate,
+    billableRoundMinutes,
+    billableRoundScope,
   } = taskData;
   const sessionId = sourceSessionId || BRAINDUMP_SESSION_ID;
-  const { enabled, rate } = getPlannedSessionRateSettings(sessionId);
+  const taskForRates = {
+    sourceSessionId: sessionId,
+    hourlyRateEnabled,
+    hourlyRate,
+    billableRoundMinutes,
+    billableRoundScope,
+  };
+  const { enabled, rate } = getTaskRateSettings(taskForRates, sessionId);
   if (!enabled || !rate) return null;
 
   const historyTask = buildHistoryTaskEntry(
@@ -13922,6 +14761,10 @@ function recordDashboardTaskToHistory(taskData) {
       sourceSessionId: sessionId,
       sourceSessionName,
       billableDurationMs,
+      hourlyRateEnabled,
+      hourlyRate,
+      billableRoundMinutes,
+      billableRoundScope,
     },
     durationMs,
   );
@@ -13970,6 +14813,11 @@ function recordScheduledCompletionHistory(task, source = {}) {
       limitMs: task.limitMs,
       sourceSessionId: sessionId,
       sourceSessionName: sessionName,
+      hourlyRateEnabled: task.hourlyRateEnabled,
+      hourlyRate: task.hourlyRate,
+      billableRoundMinutes: task.billableRoundMinutes,
+      billableRoundScope: task.billableRoundScope,
+      billableDurationMs: task.billableDurationMs,
     },
     durationMs,
   );
@@ -14009,7 +14857,7 @@ function applyCompleteTask(listId, taskIndex, durationMs) {
     task.taskOvertimeMode = false;
     task.skipped = false;
 
-    const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(task.sourceSessionId);
+    const { enabled, rate, roundMinutes, roundScope } = getTaskRateSettings(task);
     if (enabled && rate && roundScope === 'task' && roundMinutes && durationMs) {
       task.billableDurationMs = roundUpBillableMs(durationMs, roundMinutes);
     }
@@ -14033,6 +14881,10 @@ function applyCompleteTask(listId, taskIndex, durationMs) {
         sourceSessionName: task.sourceSessionName,
         durationMs,
         billableDurationMs: task.billableDurationMs,
+        hourlyRateEnabled: task.hourlyRateEnabled,
+        hourlyRate: task.hourlyRate,
+        billableRoundMinutes: task.billableRoundMinutes,
+        billableRoundScope: task.billableRoundScope,
       });
       task.historyRecorded = true;
     }
@@ -14066,9 +14918,13 @@ function applyCompleteTask(listId, taskIndex, durationMs) {
       sourceSessionName: session.name,
       durationMs,
       billableDurationMs: null,
+      hourlyRateEnabled: task.hourlyRateEnabled,
+      hourlyRate: task.hourlyRate,
+      billableRoundMinutes: task.billableRoundMinutes,
+      billableRoundScope: task.billableRoundScope,
     };
 
-    const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(sessionId);
+    const { enabled, rate, roundMinutes, roundScope } = getTaskRateSettings(task, sessionId);
     if (enabled && rate && roundScope === 'task' && roundMinutes && durationMs) {
       taskData.billableDurationMs = roundUpBillableMs(durationMs, roundMinutes);
     }
@@ -14523,7 +15379,7 @@ async function removeTaskAttachmentFromTask(task, attachment) {
   if (!task.attachments?.length) return;
   task.attachments = task.attachments.filter((item) => item.id !== attachment.id);
   if (task.attachments.length === 0) delete task.attachments;
-  await window.slashIt.removeTaskAttachmentFile(attachment);
+  deferAttachmentCleanup([attachment]);
   persist();
 }
 
@@ -14611,7 +15467,7 @@ function scheduleTaskDetailLinkPreviews() {
   }, 500);
 }
 
-function applyTaskDetailModalChanges() {
+function applyTaskDetailModalChanges({ persistChanges = true } = {}) {
   const target = getTaskDetailTarget();
   if (!target) return;
   const { listId, taskIndex, task } = target;
@@ -14624,7 +15480,9 @@ function applyTaskDetailModalChanges() {
   task.notes = taskDetailNotesInput.value;
   if (!task.notes) delete task.notes;
   pruneTaskSubtasks(task);
+  applyTaskDetailBillableChanges(listId, task);
 
+  if (!persistChanges) return;
   persist();
   renderEditView();
 }
@@ -14727,6 +15585,135 @@ function openTaskDetailSubtaskMenu(button) {
   menu.style.left = `${left}px`;
 }
 
+function getTaskDetailSessionId(listId, task) {
+  if (isPlannedList(listId)) return getPlannedSessionIdFromListId(listId);
+  return getTaskOwningSessionId(task);
+}
+
+function renderTaskDetailBillable(listId, task) {
+  if (!taskDetailBillableBtn) return;
+  const sessionId = getTaskDetailSessionId(listId, task);
+  const sessionActive = sessionBillableIsActive(sessionId);
+  const taskActive = !!task?.hourlyRateEnabled;
+  const active = sessionActive || taskActive;
+  taskDetailBillableBtn.classList.toggle('session-billable-btn--active', active);
+  taskDetailBillableBtn.title = sessionActive
+    ? 'Billed through the session'
+    : (taskActive ? 'Billable settings' : 'Make billable');
+  taskDetailBillableBtn.setAttribute('aria-label', taskDetailBillableBtn.title);
+  taskDetailBillableBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+
+  const showOptions = !sessionActive && taskActive;
+  taskDetailBillableOptions?.classList.toggle('hidden', !showOptions);
+  if (!showOptions) return;
+
+  if (taskDetailBillableRateInput) {
+    taskDetailBillableRateInput.value = formatHourlyRateField(task.hourlyRate);
+  }
+  const roundMinutes = normalizeBillableRoundMinutes(task.billableRoundMinutes);
+  taskDetailBillableRoundOptions?.querySelectorAll('.billable-round-option').forEach((btn) => {
+    const value = btn.dataset.roundMinutes;
+    const isSelected = value === ''
+      ? roundMinutes == null
+      : Number(value) === roundMinutes;
+    btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    btn.classList.toggle('billable-round-option--selected', isSelected);
+  });
+  const showRoundScope = roundMinutes != null;
+  taskDetailBillableRoundScopeRow?.classList.toggle('hidden', !showRoundScope);
+  const roundScope = normalizeBillableRoundScope(task.billableRoundScope);
+  taskDetailBillableRoundScopeOptions?.querySelectorAll('.billable-round-scope-option').forEach((btn) => {
+    const isSelected = btn.dataset.roundScope === roundScope;
+    btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    btn.classList.toggle('billable-round-scope-option--selected', isSelected);
+  });
+}
+
+function applyTaskDetailBillableChanges(listId, task) {
+  if (!task) return;
+  const sessionId = getTaskDetailSessionId(listId, task);
+  if (sessionBillableIsActive(sessionId) || !task.hourlyRateEnabled) return;
+  if (taskDetailBillableRateInput) {
+    task.hourlyRate = parseHourlyRate(taskDetailBillableRateInput.value);
+  }
+}
+
+function taskDetailBillableReadyToClose() {
+  const target = getTaskDetailTarget();
+  if (!target) return true;
+  const { listId, task } = target;
+  const sessionId = getTaskDetailSessionId(listId, task);
+  if (sessionBillableIsActive(sessionId) || !task.hourlyRateEnabled) return true;
+  const rate = parseHourlyRate(taskDetailBillableRateInput?.value);
+  if (rate > 0) return true;
+  showAppAlert('Enter an hourly rate to track billable time.', { title: 'Hourly rate required' });
+  requestAnimationFrame(() => {
+    taskDetailBillableRateInput?.focus();
+    taskDetailBillableRateInput?.select();
+  });
+  return false;
+}
+
+function seedTaskBillableDefaults(task) {
+  applyProfileBillableDefaults(task);
+  if (task.hourlyRate == null) {
+    const fallback = parseHourlyRate(state.quickStartRateSettings?.hourlyRate);
+    if (fallback) task.hourlyRate = fallback;
+  }
+  if (task.billableRoundMinutes == null && state.quickStartRateSettings?.billableRoundMinutes != null) {
+    task.billableRoundMinutes = normalizeBillableRoundMinutes(state.quickStartRateSettings.billableRoundMinutes);
+  }
+  if (!task.billableRoundScope) {
+    task.billableRoundScope = normalizeBillableRoundScope(state.quickStartRateSettings?.billableRoundScope);
+  }
+}
+
+function handleTaskDetailBillableClick() {
+  const target = getTaskDetailTarget();
+  if (!target) return;
+  const { listId, task } = target;
+  const sessionId = getTaskDetailSessionId(listId, task);
+  if (sessionBillableIsActive(sessionId)) {
+    showAppAlert('This task is billed through the session.', { title: 'Billed through session' });
+    return;
+  }
+
+  applyTaskDetailBillableChanges(listId, task);
+  if (task.hourlyRateEnabled) {
+    task.hourlyRateEnabled = false;
+  } else {
+    task.hourlyRateEnabled = true;
+    seedTaskBillableDefaults(task);
+  }
+  persist();
+  renderTaskDetailBillable(listId, task);
+  refreshGanttChartIfIdle();
+  if (task.hourlyRateEnabled) {
+    requestAnimationFrame(() => {
+      taskDetailBillableRateInput?.focus();
+      taskDetailBillableRateInput?.select();
+    });
+  }
+}
+
+function setTaskDetailBillableRoundMinutes(roundMinutes) {
+  const target = getTaskDetailTarget();
+  if (!target?.task?.hourlyRateEnabled) return;
+  applyTaskDetailBillableChanges(target.listId, target.task);
+  target.task.billableRoundMinutes = normalizeBillableRoundMinutes(roundMinutes);
+  persist();
+  renderTaskDetailBillable(target.listId, target.task);
+}
+
+function setTaskDetailBillableRoundScope(roundScope) {
+  const target = getTaskDetailTarget();
+  if (!target?.task?.hourlyRateEnabled) return;
+  applyTaskDetailBillableChanges(target.listId, target.task);
+  target.task.billableRoundScope = normalizeBillableRoundScope(roundScope);
+  persist();
+  renderTaskDetailBillable(target.listId, target.task);
+}
+
 function openTaskDetailModal(listId, taskIndex) {
   const task = getTasksForList(listId)[taskIndex];
   if (!task) return;
@@ -14734,21 +15721,8 @@ function openTaskDetailModal(listId, taskIndex) {
   hideTaskContextMenu();
   hideTemplateAutocomplete();
   closeAllTaskDetailMenus();
-  pendingTaskDetail = { listId, taskIndex };
-  taskDetailSessionBadge.textContent = getTaskDetailSessionLabel(listId, task);
-  taskDetailNameInput.value = task.text;
-  taskDetailLimitInput.value = formatLimitField(task.limitMs);
-  taskDetailNotesInput.value = task.notes || '';
-  renderTaskDetailSubtasks(task);
-  renderTaskDetailAttachments(task);
-  populateTaskDetailMoveSelect(listId);
-  populateTaskDetailTemplateSelect();
-  updateTaskDetailLinkPreviews(task.notes || '');
   taskDetailModal.classList.remove('hidden');
-  requestAnimationFrame(() => {
-    if (taskDetailModal.classList.contains('hidden')) return;
-    taskDetailNameInput.focus();
-  });
+  fillTaskDetailModal(listId, taskIndex, { focus: true });
 }
 
 function refreshGanttChartIfIdle() {
@@ -14758,6 +15732,7 @@ function refreshGanttChartIfIdle() {
 }
 
 function closeTaskDetailModal({ save = true } = {}) {
+  if (save && !taskDetailBillableReadyToClose()) return;
   if (taskDetailLinkPreviewTimer) {
     clearTimeout(taskDetailLinkPreviewTimer);
     taskDetailLinkPreviewTimer = null;
@@ -14791,7 +15766,7 @@ async function addTaskDetailAttachments() {
 }
 
 async function duplicateTaskWithAttachments(listId, taskIndex) {
-  applyTaskDetailModalChanges();
+  if (isTaskDetailModalOpen()) applyTaskDetailModalChanges({ persistChanges: false });
   const tasks = getTasksForList(listId);
   const task = tasks[taskIndex];
   if (!task) return;
@@ -14815,7 +15790,7 @@ async function duplicateTaskWithAttachments(listId, taskIndex) {
 async function removeTaskWithAttachments(listId, index) {
   const task = getTasksForList(listId)[index];
   if (task) {
-    await cleanupTaskAttachments(task);
+    deferAttachmentCleanup(task);
     state.selectedTasks.delete(task);
   }
   getTasksForList(listId).splice(index, 1);
@@ -14897,7 +15872,7 @@ function buildHistoryTasks() {
     .filter((task) => !task.historyRecorded)
     .map((task) => {
       const sessionId = task.sourceSessionId || BRAINDUMP_SESSION_ID;
-      const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(sessionId);
+      const { enabled, rate, roundMinutes, roundScope } = getTaskRateSettings(task, sessionId);
       const durationMs = task.completed
         ? (task.durationMs ?? null)
         : (task.elapsedMs > 0 ? task.elapsedMs : null);
@@ -16113,8 +17088,10 @@ function toggleHistoryTaskBillable(entryId, taskIndex, enabled) {
   if (enabled) {
     const sessionId = task.sourceSessionId || BRAINDUMP_SESSION_ID;
     const settings = getPlannedSessionRateSettings(sessionId);
+    const profileDefaults = getProfileBillableDefaults();
     const canApplyQuickStart = sessionId === QUICK_START_SESSION_ID && !!settings.rate;
-    if ((!settings.enabled || !settings.rate) && !canApplyQuickStart) {
+    const canApplyProfile = profileDefaults.rate > 0;
+    if ((!settings.enabled || !settings.rate) && !canApplyQuickStart && !canApplyProfile) {
       const session = getPlannedSession(sessionId);
       const name = session?.name
         || task.sourceSessionName
@@ -16125,11 +17102,18 @@ function toggleHistoryTaskBillable(entryId, taskIndex, enabled) {
       showAppAlert(hint, { title: 'Hourly rate required' });
       return;
     }
+    const rate = (settings.enabled && settings.rate) || canApplyQuickStart
+      ? settings.rate
+      : profileDefaults.rate;
     applyBillableSettingsToHistoryTask(task, {
       enabled: true,
-      rate: settings.rate,
-      roundMinutes: settings.roundMinutes,
-      roundScope: settings.roundScope,
+      rate,
+      roundMinutes: (settings.enabled && settings.rate) || canApplyQuickStart
+        ? settings.roundMinutes
+        : profileDefaults.roundMinutes,
+      roundScope: (settings.enabled && settings.rate) || canApplyQuickStart
+        ? settings.roundScope
+        : profileDefaults.roundScope,
     });
   } else {
     clearBillableSettingsFromHistoryTask(task);
@@ -16551,6 +17535,10 @@ function toSessionTaskFromBraindump(task, sourceMeta = null) {
     subtasks: task.subtasks,
     ganttColor: task.ganttColor,
     ganttColorCustom: !!task.ganttColorCustom,
+    hourlyRateEnabled: !!task.hourlyRateEnabled,
+    hourlyRate: task.hourlyRate,
+    billableRoundMinutes: task.billableRoundMinutes,
+    billableRoundScope: task.billableRoundScope,
   };
   if (task.historyRecorded) payload.historyRecorded = true;
   if (task.billableDurationMs != null) payload.billableDurationMs = task.billableDurationMs;
@@ -16574,6 +17562,10 @@ function toBraindumpTaskFromSession(task) {
     subtasks: task.subtasks,
     ganttColor: task.ganttColor,
     ganttColorCustom: !!task.ganttColorCustom,
+    hourlyRateEnabled: !!task.hourlyRateEnabled,
+    hourlyRate: task.hourlyRate,
+    billableRoundMinutes: task.billableRoundMinutes,
+    billableRoundScope: task.billableRoundScope,
   };
   if (task.completed) {
     payload.completed = true;
@@ -18201,6 +19193,30 @@ function populateInvoiceSettingsForm() {
   if (invoiceSettingsAddressInput) {
     invoiceSettingsAddressInput.value = state.invoiceSettings.address || '';
   }
+  if (invoiceSettingsHourlyRateInput) {
+    invoiceSettingsHourlyRateInput.value = formatHourlyRateField(state.invoiceSettings.defaultHourlyRate);
+  }
+  invoiceSettingsFormRoundMinutes = normalizeBillableRoundMinutes(state.invoiceSettings.defaultBillableRoundMinutes);
+  invoiceSettingsFormRoundScope = normalizeBillableRoundScope(state.invoiceSettings.defaultBillableRoundScope);
+  updateInvoiceSettingsRoundingUI();
+}
+
+function updateInvoiceSettingsRoundingUI() {
+  invoiceSettingsRoundOptions?.querySelectorAll('.billable-round-option').forEach((btn) => {
+    const value = btn.dataset.roundMinutes;
+    const isSelected = value === ''
+      ? invoiceSettingsFormRoundMinutes == null
+      : Number(value) === invoiceSettingsFormRoundMinutes;
+    btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    btn.classList.toggle('billable-round-option--selected', isSelected);
+  });
+  const showRoundScope = invoiceSettingsFormRoundMinutes != null;
+  invoiceSettingsRoundScopeRow?.classList.toggle('hidden', !showRoundScope);
+  invoiceSettingsRoundScopeOptions?.querySelectorAll('.billable-round-scope-option').forEach((btn) => {
+    const isSelected = btn.dataset.roundScope === invoiceSettingsFormRoundScope;
+    btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    btn.classList.toggle('billable-round-scope-option--selected', isSelected);
+  });
 }
 
 function updateInvoiceSettingsAvatarPreview(logoDataUrl) {
@@ -18311,6 +19327,9 @@ function saveInvoiceSettingsModal() {
     businessName: invoiceSettingsBusinessNameInput?.value || '',
     email: invoiceSettingsEmailInput?.value || '',
     address: invoiceSettingsAddressInput?.value || '',
+    defaultHourlyRate: invoiceSettingsHourlyRateInput?.value || '',
+    defaultBillableRoundMinutes: invoiceSettingsFormRoundMinutes,
+    defaultBillableRoundScope: invoiceSettingsFormRoundScope,
   });
   persist();
   closeInvoiceSettingsModal();
@@ -18549,7 +19568,7 @@ const SCHEDULER_WEEK_TUTORIAL_STEPS = [
       || document.querySelector('.gantt-week-row--today')
       || document.querySelector('.gantt-week-row'),
     title: 'The board',
-    body: 'Click empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Hold Option and drag a task to duplicate it. Right-click for color, complete, or delete. <strong>Side events</strong> sit just above and below a day.',
+    body: 'Click empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Drop on the middle of a task to split it, then drag left or right to place the insert. Drop on an edge to swap. Hold Option and drag a task to duplicate it. Right-click for color, complete, or delete. <strong>Side events</strong> sit just above and below a day.',
   },
   {
     id: 'schedule-gear',
@@ -18582,7 +19601,7 @@ const SCHEDULER_DAY_TUTORIAL_STEPS = [
     id: 'chart',
     selector: '#gantt-chart',
     title: 'The board',
-    body: 'Click or drag empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Hold Option and drag a task to duplicate it. Right-click for color, complete, or delete.',
+    body: 'Click or drag empty space to add a task. Drag a bar to move it, and drag a dot to change its length. Drop on the middle of a task to split it, then drag left or right to place the insert. Drop on an edge to swap. Hold Option and drag a task to duplicate it. Right-click for color, complete, or delete.',
   },
   {
     id: 'schedule-gear',
@@ -21178,7 +22197,7 @@ function openDeleteHistoryModal(entryId) {
 
   pendingDeleteHistoryEntryId = entryId;
   const label = getHistoryEntryDisplayName(entry) || 'this session';
-  deleteHistoryMessage.textContent = `Delete ${label} from session history? This cannot be undone.`;
+  deleteHistoryMessage.textContent = `Delete ${label} from session history? You can undo this with ${shortcutLabel('undo')}.`;
   deleteHistoryModal.classList.remove('hidden');
 }
 
@@ -22674,7 +23693,7 @@ function removeSelectedTasks() {
   });
 
   void (async () => {
-    await Promise.all(tasksToCleanup.map((task) => cleanupTaskAttachments(task)));
+    tasksToCleanup.forEach((task) => deferAttachmentCleanup(task));
 
     Object.keys(indicesByList).forEach((listId) => {
       indicesByList[listId].sort((a, b) => b - a).forEach((index) => {
@@ -23268,7 +24287,7 @@ function completeCurrentTask({ fromExpiry = false, nextTask = null, holdFreeTime
   state.sessionTasks[taskIndex].skipped = false;
 
   const completedTask = state.sessionTasks[taskIndex];
-  const { enabled, rate, roundMinutes, roundScope } = getPlannedSessionRateSettings(completedTask.sourceSessionId);
+  const { enabled, rate, roundMinutes, roundScope } = getTaskRateSettings(completedTask);
   if (enabled && rate && roundScope === 'task' && roundMinutes) {
     completedTask.billableDurationMs = roundUpBillableMs(completedElapsedMs, roundMinutes);
   }
@@ -24068,6 +25087,19 @@ invoiceSettingsCancelBtn.addEventListener('click', closeInvoiceSettingsModal);
 invoiceSettingsAvatarBtn?.addEventListener('click', () => invoiceSettingsAvatarInput?.click());
 invoiceSettingsAvatarInput?.addEventListener('change', handleInvoiceSettingsAvatarChange);
 invoiceSettingsAvatarRemoveBtn?.addEventListener('click', handleInvoiceSettingsAvatarRemove);
+invoiceSettingsRoundOptions?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.billable-round-option');
+  if (!btn) return;
+  const value = btn.dataset.roundMinutes;
+  invoiceSettingsFormRoundMinutes = value === '' ? null : normalizeBillableRoundMinutes(Number(value));
+  updateInvoiceSettingsRoundingUI();
+});
+invoiceSettingsRoundScopeOptions?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.billable-round-scope-option');
+  if (!btn) return;
+  invoiceSettingsFormRoundScope = normalizeBillableRoundScope(btn.dataset.roundScope);
+  updateInvoiceSettingsRoundingUI();
+});
 invoiceSettingsModal.addEventListener('click', (e) => {
   if (e.target === invoiceSettingsModal) closeInvoiceSettingsModal();
 });
@@ -24284,6 +25316,8 @@ window.slashIt.onFlushTimerProgress(() => {
   Promise.resolve(pending).finally(() => window.slashIt.notifyTimerProgressFlushed());
 });
 window.slashIt.onOpenWhatsNew(() => openWhatsNewModal());
+window.slashIt.onAppUndo?.(() => performAppUndo());
+window.slashIt.onAppRedo?.(() => performAppRedo());
 window.slashIt.onDesignSprintShortcut(() => handleDesignSprintShortcut());
 window.slashIt.onDesignSprintSchedulerShortcut(() => handleDesignSprintSchedulerShortcut());
 window.slashIt.onDesignSprintPauseShortcut(() => handleDesignSprintPauseShortcut());
@@ -24304,6 +25338,7 @@ billableToggleBtn.addEventListener('click', () => {
     commitBillableRateFromInput();
   }
   session.hourlyRateEnabled = !session.hourlyRateEnabled;
+  if (session.hourlyRateEnabled) applyProfileBillableDefaults(session);
   updateBillableModalUI(session);
   if (session.hourlyRateEnabled) {
     requestAnimationFrame(() => {
@@ -24376,6 +25411,27 @@ taskDetailDoneBtn.addEventListener('click', () => closeTaskDetailModal());
 taskDetailModal.addEventListener('click', (e) => {
   if (e.target === taskDetailModal) closeTaskDetailModal();
 });
+taskDetailBillableBtn?.addEventListener('click', (e) => {
+  e.preventDefault();
+  handleTaskDetailBillableClick();
+});
+taskDetailBillableRoundOptions?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.billable-round-option');
+  if (!btn) return;
+  const value = btn.dataset.roundMinutes;
+  setTaskDetailBillableRoundMinutes(value === '' ? null : Number(value));
+});
+taskDetailBillableRoundScopeOptions?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.billable-round-scope-option');
+  if (!btn) return;
+  setTaskDetailBillableRoundScope(btn.dataset.roundScope);
+});
+taskDetailBillableRateInput?.addEventListener('change', () => {
+  const target = getTaskDetailTarget();
+  if (!target) return;
+  applyTaskDetailBillableChanges(target.listId, target.task);
+  persist();
+});
 taskDetailMenuBtn.addEventListener('click', handleTaskDetailMenuBtnClick);
 taskDetailOverflowMenu.addEventListener('click', (e) => e.stopPropagation());
 taskDetailMoveTrigger.addEventListener('click', handleTaskDetailMoveTriggerClick);
@@ -24384,6 +25440,7 @@ taskDetailTemplateTrigger.addEventListener('click', handleTaskDetailTemplateTrig
 taskDetailTemplateMenu.addEventListener('click', handleTaskDetailTemplateOptionClick);
 wireTaskDetailTextInput(taskDetailNameInput);
 wireTaskDetailTextInput(taskDetailLimitInput);
+wireTaskDetailTextInput(taskDetailBillableRateInput);
 wireTaskDetailTextInput(taskDetailNotesInput);
 taskDetailNotesInput.addEventListener('input', scheduleTaskDetailLinkPreviews);
 let subtaskDragId = null;
@@ -25144,7 +26201,7 @@ function installHasBeenUsed(saved) {
   })) return true;
   const invoice = saved.invoiceSettings;
   if (invoice && typeof invoice === 'object') {
-    if (invoice.name || invoice.businessName || invoice.email || invoice.address || invoice.logoDataUrl) {
+    if (invoice.name || invoice.businessName || invoice.email || invoice.address || invoice.logoDataUrl || invoice.defaultHourlyRate) {
       return true;
     }
   }

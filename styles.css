@@ -1521,6 +1521,12 @@ button.shortcut-key {
 
 .invoice-settings-modal-card {
   width: min(420px, calc(100% - 48px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.invoice-settings-rate-input {
+  max-width: 120px;
 }
 
 .invoice-settings-body {
@@ -4061,8 +4067,25 @@ button.task-date-pill:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: calc(12px * var(--edit-scale));
+  gap: calc(8px * var(--edit-scale));
   margin-bottom: calc(18px * var(--edit-scale));
+}
+
+.task-detail-header .session-billable-btn {
+  width: calc(28px * var(--edit-scale));
+  height: calc(28px * var(--edit-scale));
+  font-size: 16px;
+}
+
+.task-detail-billable-options {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12px * var(--edit-scale));
+  margin: 0 0 calc(12px * var(--edit-scale));
+}
+
+.task-detail-billable-options.hidden {
+  display: none;
 }
 
 .task-detail-modal-title {
@@ -6119,6 +6142,133 @@ button.gantt-week-day:hover,
   transition: left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.gantt-segment--splitting,
+.gantt-split-half,
+.gantt-split-slot,
+.gantt-split-insert {
+  z-index: 3;
+}
+
+.gantt-segment--split-open,
+.gantt-chart--splitting .gantt-split-half,
+.gantt-chart--splitting .gantt-split-slot,
+.gantt-chart--splitting .gantt-split-insert {
+  transition: left 220ms cubic-bezier(0.22, 1.2, 0.36, 1), width 220ms cubic-bezier(0.22, 1.2, 0.36, 1), transform 220ms cubic-bezier(0.22, 1.2, 0.36, 1), opacity 180ms ease;
+}
+
+.gantt-chart--split-sliding .gantt-segment--split-open,
+.gantt-chart--split-sliding .gantt-split-half,
+.gantt-chart--split-sliding .gantt-split-slot,
+.gantt-chart--split-sliding .gantt-split-insert {
+  transition: left 70ms linear, width 70ms linear, transform 70ms linear, opacity 70ms linear;
+}
+
+.gantt-split-half {
+  pointer-events: none;
+}
+
+.gantt-split-slot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: 1.5px dashed color-mix(in srgb, var(--accent) 80%, #fff);
+  outline-offset: -2px;
+  pointer-events: none;
+  animation: gantt-split-slot-pulse 720ms ease-in-out infinite;
+}
+
+.gantt-split-insert {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: #1c140e;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #fff 35%, transparent), 0 8px 18px rgba(0, 0, 0, 0.28);
+  animation: gantt-split-insert-bob 640ms ease-in-out infinite;
+}
+
+.gantt-split-insert--on-dark {
+  color: #fff;
+}
+
+.gantt-split-insert--drop {
+  animation: gantt-split-insert-pop 280ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+
+.gantt-chart--week .gantt-split-slot,
+.gantt-chart--week .gantt-split-insert,
+.gantt-chart--week .gantt-split-half {
+  top: 50%;
+  bottom: auto;
+  height: calc(52.5px * var(--edit-scale));
+  transform: translateY(-50%);
+}
+
+.gantt-chart--week .gantt-split-insert {
+  animation-name: gantt-split-insert-bob-week;
+}
+
+.gantt-chart--week .gantt-split-insert--drop {
+  animation-name: gantt-split-insert-pop-week;
+}
+
+@keyframes gantt-split-slot-pulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes gantt-split-insert-bob {
+  0%, 100% { transform: translateY(0) scale(0.96); }
+  50% { transform: translateY(-2px) scale(1.03); }
+}
+
+@keyframes gantt-split-insert-bob-week {
+  0%, 100% { transform: translateY(-50%) scale(0.96); }
+  50% { transform: translateY(calc(-50% - 2px)) scale(1.03); }
+}
+
+@keyframes gantt-split-insert-pop {
+  0% { transform: scale(0.82); opacity: 0.4; }
+  70% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes gantt-split-insert-pop-week {
+  0% { transform: translateY(-50%) scale(0.82); opacity: 0.4; }
+  70% { transform: translateY(-50%) scale(1.08); opacity: 1; }
+  100% { transform: translateY(-50%) scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gantt-segment--split-open,
+  .gantt-chart--splitting .gantt-split-half,
+  .gantt-chart--splitting .gantt-split-slot,
+  .gantt-chart--splitting .gantt-split-insert,
+  .gantt-chart--split-sliding .gantt-segment--split-open,
+  .gantt-chart--split-sliding .gantt-split-half,
+  .gantt-chart--split-sliding .gantt-split-slot,
+  .gantt-chart--split-sliding .gantt-split-insert,
+  .gantt-split-slot,
+  .gantt-split-insert,
+  .gantt-split-insert--drop {
+    transition: none;
+    animation: none;
+  }
+}
+
 .gantt-segment--naming {
   z-index: 2;
   background: var(--accent);
@@ -6260,7 +6410,7 @@ button.gantt-week-day:hover,
 
 .gantt-chart--week .gantt-segment-label {
   justify-content: flex-start;
-  padding: 0 calc(12px * var(--edit-scale)) 0 calc(14px * var(--edit-scale));
+  padding: 0 calc(12px * var(--edit-scale)) 0 calc(24px * var(--edit-scale));
   text-align: left;
   transform: translateX(var(--gantt-label-stick, 0px));
 }
@@ -6274,20 +6424,21 @@ button.gantt-week-day:hover,
 }
 
 .gantt-chart--week .gantt-segment-check,
+.gantt-chart--week .gantt-segment-label .gantt-segment-billable,
 .gantt-chart--week .gantt-segment-label .task-subtask-badge {
   flex-shrink: 0;
 }
 
 .gantt-chart--week .gantt-create-input {
   padding-right: calc(12px * var(--edit-scale));
-  padding-left: calc(14px * var(--edit-scale));
+  padding-left: calc(24px * var(--edit-scale));
   text-align: left;
 }
 
 .gantt-chart--week .gantt-move-ghost {
   justify-content: flex-start;
   padding-right: calc(12px * var(--edit-scale));
-  padding-left: calc(14px * var(--edit-scale));
+  padding-left: calc(24px * var(--edit-scale));
   text-align: left;
 }
 
@@ -6295,6 +6446,16 @@ button.gantt-week-day:hover,
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.gantt-segment-billable,
+.gantt-place-billable {
+  flex-shrink: 0;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  color: inherit;
 }
 
 .gantt-segment-label .task-subtask-badge {
@@ -6809,6 +6970,9 @@ body.scheduler-open:not(.design-sprint-scheduler-open) .gantt-stage--week.gantt-
 }
 
 .gantt-place-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
   padding: calc(6px * var(--edit-scale)) calc(12px * var(--edit-scale));
   border: 1px solid var(--border);
   border-radius: 999px;
