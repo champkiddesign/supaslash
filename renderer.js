@@ -396,6 +396,12 @@ const ganttDoneBtn = document.getElementById('gantt-done-btn');
 const ganttColorMenu = document.getElementById('gantt-color-menu');
 const ganttSideMenu = document.getElementById('gantt-side-menu');
 const sideEventHelpModal = document.getElementById('side-event-help-modal');
+const allDayEventModal = document.getElementById('all-day-event-modal');
+const allDayEventNameInput = document.getElementById('all-day-event-name-input');
+const allDayEventDescriptionInput = document.getElementById('all-day-event-description-input');
+const allDayEventColors = document.getElementById('all-day-event-colors');
+const allDayEventSaveBtn = document.getElementById('all-day-event-save-btn');
+const allDayEventCancelBtn = document.getElementById('all-day-event-cancel-btn');
 const ganttToolbar = document.getElementById('gantt-toolbar');
 const ganttViewDayBtn = document.getElementById('gantt-view-day');
 const ganttViewWeekBtn = document.getElementById('gantt-view-week');
@@ -593,6 +599,7 @@ let ganttWeekSprintDate = null;
 let ganttDrag = null;
 let ganttCreateDraft = null;
 let sideEventDraft = null;
+let allDayEventModalState = null;
 let sideEventRenameId = null;
 let sideEventMenuId = null;
 let sideCreateContext = null;
@@ -608,6 +615,7 @@ let schedulerSessionsCollapsed = false;
 let schedulerSessionsMotion = 0;
 let sprintQueueRailPending = false;
 let ganttColorTaskIndex = null;
+let ganttColorSessionId = null;
 let billableSnapshot = null;
 let quickStartBillableDraft = null;
 let quickStartDesignSprint = false;
@@ -618,6 +626,7 @@ let pendingTaskDetail = null;
 let taskDetailMoveListId = '';
 let taskDetailTemplateId = '';
 let taskDetailMoveMenuOpen = false;
+let taskDetailMoveHighlightValue = '';
 let taskDetailTemplateMenuOpen = false;
 let taskDetailOverflowMenuOpen = false;
 let taskDetailLinkPreviewTimer = null;
@@ -3986,6 +3995,15 @@ function openGanttCustomColorPicker(target) {
     input.dataset.target = 'side';
     input.dataset.sideId = sideEventMenuId;
     current = ganttColorValue(sideEventById(sideEventMenuId)?.ganttColor || 'gray');
+  } else if (target === 'session') {
+    if (!ganttColorSessionId) return;
+    input.dataset.target = 'session';
+    input.dataset.sessionId = ganttColorSessionId;
+    current = sessionScheduleColor(getPlannedSession(ganttColorSessionId)) || GANTT_COLORS[0].value;
+  } else if (target === 'allDay') {
+    if (!allDayEventModalState) return;
+    input.dataset.target = 'allDay';
+    current = ganttColorValue(allDayEventModalState.color || 'gray');
   } else {
     if (ganttColorTaskIndex == null) return;
     input.dataset.target = 'task';
@@ -4037,10 +4055,56 @@ function weekdayColorValue(dateKey) {
   return WEEKDAY_COLORS[date.getDay()] || null;
 }
 
+function randomSessionGanttColor() {
+  return GANTT_COLORS[Math.floor(Math.random() * GANTT_COLORS.length)].id;
+}
+
+function ensureSessionGanttColor(session) {
+  if (!session) return null;
+  const current = normalizeGanttColor(session.ganttColor);
+  if (current) {
+    session.ganttColor = current;
+    return current;
+  }
+  session.ganttColor = randomSessionGanttColor();
+  return session.ganttColor;
+}
+
+function ensureAllSessionGanttColors() {
+  let changed = false;
+  (state.plannedSessions || []).forEach((session) => {
+    const before = session.ganttColor;
+    ensureSessionGanttColor(session);
+    if (session.ganttColor !== before) changed = true;
+  });
+  (state.archivedPlannedSessions || []).forEach((session) => {
+    const before = session.ganttColor;
+    ensureSessionGanttColor(session);
+    if (session.ganttColor !== before) changed = true;
+  });
+  return changed;
+}
+
+function plannedSessionForTask(task) {
+  if (!task) return null;
+  if (task.sourceSessionId) {
+    const sourced = getPlannedSession(task.sourceSessionId);
+    if (sourced) return sourced;
+  }
+  return (state.plannedSessions || []).find((session) => (session.tasks || []).includes(task)) || null;
+}
+
+function sessionScheduleColor(session) {
+  const color = normalizeGanttColor(session?.ganttColor);
+  return color ? ganttColorValue(color) : null;
+}
+
 function taskScheduleColor(task, dateKey) {
   if (task?.ganttColorCustom && normalizeGanttColor(task.ganttColor)) {
     return ganttColorValue(task.ganttColor);
   }
+  const sessionColor = sessionScheduleColor(plannedSessionForTask(task));
+  if (sessionColor) return sessionColor;
   return weekdayColorValue(dateKey || task?.scheduledDate) || ganttColorValue(task?.ganttColor);
 }
 
@@ -4053,6 +4117,8 @@ function sprintTaskColorValue(task) {
   if (task?.ganttColorCustom && normalizeGanttColor(task.ganttColor)) {
     return ganttColorValue(task.ganttColor);
   }
+  const sessionColor = sessionScheduleColor(plannedSessionForTask(task));
+  if (sessionColor) return sessionColor;
   return weekdayColorValue(task?.scheduledDate) || 'var(--accent)';
 }
 
@@ -4290,6 +4356,7 @@ function normalizePlannedSession(session) {
     windowEndMinutes: windowMinutes.windowEndMinutes,
     pinned: !!session.pinned && !isReservedPlannedSession(id),
     savedForLater: !!session.savedForLater && !isReservedPlannedSession(id),
+    ganttColor: normalizeGanttColor(session.ganttColor) || null,
   };
 }
 
@@ -4876,6 +4943,8 @@ function normalizeListTemplate(template) {
       if (normalized.subtasks) {
         normalized.subtasks = normalized.subtasks.map((item) => ({ ...item, done: false }));
       }
+      const defaultSessionId = typeof task?.defaultSessionId === 'string' ? task.defaultSessionId.trim() : '';
+      if (defaultSessionId) normalized.defaultSessionId = defaultSessionId;
       return normalized;
     }),
     createdAt: template.createdAt || now,
@@ -4922,6 +4991,8 @@ const SHORTCUT_CATALOG = [
   { id: 'reorderTasks', label: 'Reorder tasks', readOnly: true, keys: ['Drag'] },
   { id: 'sprintMenu', label: 'Open or close the timer menu', context: 'sprintGlobal', global: true, acceleratorId: 'menu', binding: { key: 'm', ctrl: true, alt: true } },
   { id: 'sprintScheduler', label: 'Open or close the scheduler', context: 'sprintGlobal', global: true, acceleratorId: 'scheduler', binding: { key: 's', ctrl: true, alt: true } },
+  { id: 'schedulerSessionPick', label: 'Choose a session while naming a new scheduler task', readOnly: true, keys: ['⌘ L'] },
+  { id: 'taskDetailSessionFocus', label: 'Focus the session selector in the task details modal', readOnly: true, keys: ['⌘ L'] },
   { id: 'schedulerZoomIn', label: 'Zoom in on the scheduler', readOnly: true, keys: ['⌘ +'] },
   { id: 'schedulerZoomOut', label: 'Zoom out on the scheduler', readOnly: true, keys: ['⌘ −'] },
   { id: 'schedulerZoomReset', label: 'Reset scheduler zoom', readOnly: true, keys: ['⌘ 0'] },
@@ -5621,6 +5692,12 @@ async function placeTemplateTaskAtNow(templateId, taskIndex) {
   scheduleTasksAtNow([{ list: 'session', index }]);
 }
 
+function templateTaskDestinationSessionId(task, fallbackSessionId) {
+  const defaultSessionId = typeof task?.defaultSessionId === 'string' ? task.defaultSessionId.trim() : '';
+  if (defaultSessionId && getPlannedSession(defaultSessionId)) return defaultSessionId;
+  return fallbackSessionId;
+}
+
 function applyListTemplate(template, sessionId, { toQueue = false } = {}) {
   void (async () => {
     const tasks = await Promise.all(template.tasks.map(async (task) => {
@@ -5633,10 +5710,21 @@ function applyListTemplate(template, sessionId, { toQueue = false } = {}) {
         if (result.attachments?.length) normalized.attachments = result.attachments;
         else delete normalized.attachments;
       }
+      const defaultSessionId = typeof task?.defaultSessionId === 'string' ? task.defaultSessionId.trim() : '';
+      if (defaultSessionId) normalized.defaultSessionId = defaultSessionId;
       return normalized;
     }));
-    if (toQueue) insertTasksIntoQueue(sessionId, tasks);
-    else insertTasksIntoSession(sessionId, tasks);
+    const grouped = new Map();
+    tasks.forEach((task) => {
+      const dest = templateTaskDestinationSessionId(task, sessionId);
+      delete task.defaultSessionId;
+      if (!grouped.has(dest)) grouped.set(dest, []);
+      grouped.get(dest).push(task);
+    });
+    grouped.forEach((group, dest) => {
+      if (toQueue && dest === sessionId) insertTasksIntoQueue(dest, group);
+      else insertTasksIntoSession(dest, group);
+    });
   })();
 }
 
@@ -5645,7 +5733,7 @@ function createListTemplate(name, tasks) {
   const template = normalizeListTemplate({
     id: crypto.randomUUID(),
     name: normalizeTemplateName(name),
-    tasks: tasks.map((task) => withoutCompletionFields(normalizeBraindumpTask(task))),
+    tasks,
     createdAt: now,
     updatedAt: now,
   });
@@ -5659,7 +5747,7 @@ function updateListTemplate(id, name, tasks) {
   const template = state.listTemplates.find((item) => item.id === id);
   if (!template) return false;
   template.name = normalizeTemplateName(name);
-  template.tasks = tasks.map((task) => withoutCompletionFields(normalizeBraindumpTask(task)));
+  template.tasks = normalizeListTemplate({ ...template, tasks }).tasks;
   template.updatedAt = Date.now();
   persist();
   refreshGanttChartIfIdle();
@@ -5729,7 +5817,10 @@ function saveSessionAsTemplateFromContext(sessionId) {
   if (!session) return;
   openSaveTemplateModal({
     defaultName: session.name,
-    tasks: session.tasks.map(normalizeBraindumpTask),
+    tasks: session.tasks.map((task) => ({
+      ...normalizeBraindumpTask(task),
+      defaultSessionId: session.id,
+    })),
   });
 }
 
@@ -6290,6 +6381,7 @@ function ensureBraindumpSession() {
       id: BRAINDUMP_SESSION_ID,
       name: 'Braindump',
       tasks: [],
+      ganttColor: randomSessionGanttColor(),
     });
   }
 }
@@ -6350,6 +6442,7 @@ function createPlannedSession() {
     id,
     name: getRandomFunSessionName(),
     tasks: [],
+    ganttColor: randomSessionGanttColor(),
   });
   state.expandedSessionIds.add(id);
   state.renamingSessionId = id;
@@ -6410,6 +6503,7 @@ function convertTaskToSession(listId, taskIndex) {
     id,
     name,
     tasks: carriedTask ? [carriedTask] : [],
+    ganttColor: randomSessionGanttColor(),
   });
   state.expandedSessionIds.add(id);
   openSessionAddForm(id);
@@ -6892,12 +6986,15 @@ function openArchiveSessionModal(sessionId) {
     ? `Archive ${session.name}? You can restore it from Session History.`
     : `Archive ${session.name} and its ${taskCount} ${taskLabel}? You can restore it from Session History.`;
 
+  liftSchedulerOverlay(archiveSessionModal);
+  archiveSessionModal.classList.toggle('clear-session-modal--scheduler', document.body.classList.contains('scheduler-open'));
   archiveSessionModal.classList.remove('hidden');
 }
 
 function closeArchiveSessionModal() {
   pendingArchiveSessionId = null;
   archiveSessionModal.classList.add('hidden');
+  archiveSessionModal.classList.remove('clear-session-modal--scheduler');
   if (!deleteSessionForeverModal.classList.contains('hidden')) {
     closeDeleteSessionForeverModal();
   }
@@ -6954,6 +7051,8 @@ function openDeleteSessionForeverModal(sessionId, source) {
   pendingDeleteForeverSessionId = sessionId;
   pendingDeleteForeverSource = source;
   deleteSessionForeverMessage.textContent = message;
+  liftSchedulerOverlay(deleteSessionForeverModal);
+  deleteSessionForeverModal.classList.toggle('clear-session-modal--scheduler', document.body.classList.contains('scheduler-open'));
   deleteSessionForeverModal.classList.remove('hidden');
 }
 
@@ -6961,6 +7060,7 @@ function closeDeleteSessionForeverModal() {
   pendingDeleteForeverSessionId = null;
   pendingDeleteForeverSource = null;
   deleteSessionForeverModal.classList.add('hidden');
+  deleteSessionForeverModal.classList.remove('clear-session-modal--scheduler');
 }
 
 function confirmDeleteSessionForever() {
@@ -8844,6 +8944,14 @@ function normalizeSideEvent(raw) {
     lane: raw.lane === 'below' ? 'below' : 'above',
     ganttColor: normalizeGanttColor(raw.ganttColor) || 'gray',
   };
+  if (raw.allDay) {
+    event.allDay = true;
+    event.lane = 'above';
+    event.windowStartMinutes = 0;
+    event.limitMs = 24 * 60 * 60 * 1000;
+    const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+    if (description) event.description = description;
+  }
   const subscriptionId = typeof raw.subscriptionId === 'string' ? raw.subscriptionId.trim() : '';
   const externalId = typeof raw.externalId === 'string' ? raw.externalId.trim() : '';
   if (subscriptionId && externalId) {
@@ -8960,10 +9068,13 @@ function showSideEventMenu(id, x, y) {
   }
   const current = normalizeGanttColor(event.ganttColor) || 'gray';
   const moveLabel = event.lane === 'above' ? 'Move below tasks' : 'Move above tasks';
+  const moveAction = event.allDay
+    ? ''
+    : `<button type="button" class="gantt-color-menu-return" data-side-move>${moveLabel}</button>`;
   ganttSideMenu.innerHTML = `
     ${ganttColorOptionsMarkup(current)}
     <div class="gantt-color-menu-actions">
-      <button type="button" class="gantt-color-menu-return" data-side-move>${moveLabel}</button>
+      ${moveAction}
       <button type="button" class="gantt-color-menu-delete" data-side-delete>Delete</button>
     </div>
   `;
@@ -8990,8 +9101,92 @@ function beginSideEventDraft(context) {
     dur: context.dur,
     lane: context.lane === 'below' ? 'below' : 'above',
     timeline: context.timeline,
+    allDay: !!context.allDay,
   };
   renderGanttChart();
+}
+
+function isAllDayEventModalOpen() {
+  return !!allDayEventModal && !allDayEventModal.classList.contains('hidden');
+}
+
+function renderAllDayEventColorChoices(current) {
+  if (!allDayEventColors) return;
+  allDayEventColors.innerHTML = ganttColorOptionsMarkup(current);
+}
+
+function setAllDayEventModalColor(colorId) {
+  const color = normalizeGanttColor(colorId);
+  if (!allDayEventModalState || !color) return;
+  allDayEventModalState.color = color;
+  rememberRecentGanttColor(color);
+  renderAllDayEventColorChoices(color);
+}
+
+function closeAllDayEventModal() {
+  if (!allDayEventModal) return;
+  allDayEventModal.classList.add('hidden');
+  allDayEventModalState = null;
+}
+
+function openAllDayEventModal({ date, eventId = null } = {}) {
+  if (!allDayEventModal || !isDateKey(date) || !isGanttWeekView()) return;
+  const event = eventId ? sideEventById(eventId) : null;
+  if (event?.subscriptionId) return;
+  hideGanttColorMenu();
+  hideSideEventMenu();
+  cancelSideEventDraft();
+  allDayEventModalState = {
+    date,
+    eventId: event?.id || null,
+    color: normalizeGanttColor(event?.ganttColor) || 'gray',
+  };
+  if (allDayEventNameInput) allDayEventNameInput.value = event?.text || '';
+  if (allDayEventDescriptionInput) allDayEventDescriptionInput.value = event?.description || '';
+  if (allDayEventSaveBtn) allDayEventSaveBtn.textContent = event ? 'Save event' : 'Add event';
+  renderAllDayEventColorChoices(allDayEventModalState.color);
+  liftSchedulerOverlay(allDayEventModal);
+  allDayEventModal.classList.remove('hidden');
+  requestAnimationFrame(() => {
+    allDayEventNameInput?.focus();
+    allDayEventNameInput?.select();
+  });
+}
+
+function saveAllDayEventModal() {
+  if (!allDayEventModalState) return;
+  const text = (allDayEventNameInput?.value || '').trim();
+  if (!text) {
+    allDayEventNameInput?.focus();
+    return;
+  }
+  const description = (allDayEventDescriptionInput?.value || '').trim();
+  const color = normalizeGanttColor(allDayEventModalState.color) || 'gray';
+  const existing = allDayEventModalState.eventId ? sideEventById(allDayEventModalState.eventId) : null;
+  if (existing) {
+    existing.text = text;
+    existing.ganttColor = color;
+    if (description) existing.description = description;
+    else delete existing.description;
+  } else {
+    state.sideEvents.push(normalizeSideEvent({
+      id: crypto.randomUUID(),
+      text,
+      description,
+      scheduledDate: allDayEventModalState.date,
+      windowStartMinutes: 0,
+      limitMs: 24 * 60 * 60 * 1000,
+      lane: 'above',
+      ganttColor: color,
+      allDay: true,
+    }));
+  }
+  closeAllDayEventModal();
+  finishGanttEdit(true);
+}
+
+function beginAllDaySideEventDraft(date) {
+  openAllDayEventModal({ date });
 }
 
 function commitSideEventDraft(name) {
@@ -9000,6 +9195,20 @@ function commitSideEventDraft(name) {
   sideEventDraft = null;
   if (!draft || !text) {
     renderGanttChart();
+    return;
+  }
+  if (draft.allDay) {
+    state.sideEvents.push(normalizeSideEvent({
+      id: crypto.randomUUID(),
+      text,
+      scheduledDate: draft.date,
+      windowStartMinutes: 0,
+      limitMs: 24 * 60 * 60 * 1000,
+      lane: 'above',
+      ganttColor: 'gray',
+      allDay: true,
+    }));
+    finishGanttEdit(true);
     return;
   }
   const timeline = draft.timeline || timelineForDate(draft.date);
@@ -9148,25 +9357,41 @@ function sideEventJointsMarkup(event, placed, span, timeline) {
 
 function allDayStripMarkup(date) {
   const events = allDayEventsForDate(date);
-  if (!events.length) return '';
   const chips = events.map((event) => {
     const color = ganttColorValue(event.ganttColor || 'gray');
-    const source = calendarSubscriptionById(event.subscriptionId)?.name || 'Calendar';
+    const naming = sideEventRenameId === event.id;
+    const readonly = !!event.subscriptionId;
+    const source = readonly
+      ? (calendarSubscriptionById(event.subscriptionId)?.name || 'Calendar')
+      : 'All day';
+    const label = naming
+      ? `<input class="gantt-create-input gantt-side-input" type="text" maxlength="120" aria-label="All day event name" value="${escapeHtml(event.text || '')}" />`
+      : `<span class="gantt-side-event-name">${escapeHtml(event.text || 'Side event')}</span>`;
+    const classes = [
+      'gantt-all-day-event',
+      naming ? 'gantt-all-day-event--naming gantt-side-event--naming' : '',
+      readonly ? 'gantt-all-day-event--readonly' : '',
+    ].filter(Boolean).join(' ');
+    const title = naming
+      ? 'All day event name'
+      : readonly
+        ? `${event.text}. ${source}`
+        : `${event.text}${event.description ? `. ${event.description}` : ''}. Click to edit. Right-click to recolor or delete.`;
     return `
       <div
-        class="gantt-all-day-event"
+        class="${classes}"
         data-side-id="${escapeHtml(event.id)}"
         style="--side-fill:${color};"
-        title="${escapeHtml(`${event.text}. ${source}`)}"
-      ><span class="gantt-side-event-name">${escapeHtml(event.text || 'Side event')}</span></div>
+        title="${escapeHtml(title)}"
+      >${label}</div>
     `;
   }).join('');
-  return `<div class="gantt-all-day">${chips}</div>`;
+  return `<div class="gantt-all-day" data-all-day-slot="${escapeHtml(date)}">${chips}<div class="gantt-all-day-ghost" aria-hidden="true"></div></div>`;
 }
 
 function sideLaneMarkup(date, lane, timeline) {
   const events = sideEventsForLane(date, lane);
-  const draftHere = sideEventDraft && sideEventDraft.date === date && sideEventDraft.lane === lane;
+  const draftHere = sideEventDraft && !sideEventDraft.allDay && sideEventDraft.date === date && sideEventDraft.lane === lane;
   if (!events.length && !draftHere) return '';
   const span = timeline.span || 1;
   const bars = events.map((event) => {
@@ -9208,7 +9433,7 @@ function sideLaneMarkup(date, lane, timeline) {
 }
 
 function bindSideEventInputs() {
-  const draftInput = ganttChart?.querySelector('.gantt-side-event--draft .gantt-side-input');
+  const draftInput = ganttChart?.querySelector('.gantt-side-event--draft .gantt-side-input, .gantt-all-day-event--draft .gantt-side-input');
   if (draftInput) {
     draftInput.addEventListener('keydown', (event) => {
       event.stopPropagation();
@@ -9293,6 +9518,7 @@ function paintSideEventDrag() {
 function hideSideEventHint() {
   document.getElementById('gantt-side-hint')?.classList.remove('is-visible');
   document.getElementById('gantt-task-hint')?.classList.remove('is-visible');
+  document.getElementById('gantt-all-day-hint')?.classList.remove('is-visible');
   document.getElementById('gantt-pointer-line')?.classList.remove('is-visible');
 }
 
@@ -9349,11 +9575,20 @@ function placeGanttCreateHint(hint, event, show) {
   hint.style.top = `${event.clientY + 14}px`;
 }
 
+function allDayHintHit(e) {
+  if (!isGanttWeekView() || ganttDrag || ganttCreateDraft || sideEventDraft || sideEventRenameId != null || ganttRenameTaskIndex != null) return false;
+  if (isAllDayEventModalOpen()) return false;
+  if (e.target.closest('.gantt-all-day-event, button, input, textarea, [data-week-sprint]')) return false;
+  return !!e.target.closest('.gantt-all-day, [data-all-day-slot]');
+}
+
 function updateSideEventHint(e) {
+  const allDayHit = allDayHintHit(e);
   const blocked = e.target.closest('button, input, textarea, .gantt-joint, .gantt-segment, .gantt-side-event, .gantt-side-joint, .gantt-all-day-event, .gantt-week-label, .gantt-week-head');
-  const hit = blocked ? null : weekTrackHintHit(e.clientX, e.clientY);
+  const hit = blocked || allDayHit ? null : weekTrackHintHit(e.clientX, e.clientY);
   placeGanttCreateHint(document.getElementById('gantt-side-hint'), e, !!hit && !hit.inTaskBand);
   placeGanttCreateHint(document.getElementById('gantt-task-hint'), e, !!hit && hit.inTaskBand);
+  placeGanttCreateHint(document.getElementById('gantt-all-day-hint'), e, allDayHit);
   updateGanttPointerLine(e);
 }
 
@@ -9458,7 +9693,9 @@ function renderWeekGanttChart() {
   const scrollAnchor = jumpToWindow ? null : (ganttWeekScrollAnchor || captureGanttWeekScrollAnchor());
   ganttWeekScrollAnchor = null;
   if (jumpToWindow) resetGanttWeekLoadedRange();
-  const maxAllDay = loadedWeekDates().reduce((max, date) => Math.max(max, allDayEventsForDate(date).length), 0);
+  const maxAllDay = loadedWeekDates().reduce((max, date) => {
+    return Math.max(max, allDayEventsForDate(date).length + 1);
+  }, 1);
   if (maxAllDay) {
     ganttChart.style.setProperty('--gantt-week-label', `calc((108px + ${maxAllDay} * 21px) * var(--edit-scale))`);
   } else {
@@ -9480,12 +9717,10 @@ function renderWeekGanttChart() {
     const layout = layoutForEntries(weekEntriesOnDate(date), timeline);
     const label = formatWeekdayLabel(date);
     const todayClass = date === today ? ' gantt-week-row--today' : '';
-    const sprintBtn = sprintEnabled && date === today
+    const sprintBtn = sprintEnabled
       ? `<button type="button" class="gantt-week-play" data-week-sprint="${date}" aria-label="Start sprint for ${escapeHtml(label)}"><svg class="gantt-week-play-icon" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>`
       : '';
-    const dayControl = sprintEnabled
-      ? `<button type="button" class="gantt-week-day" data-week-sprint="${date}">${escapeHtml(label)}</button>`
-      : `<span class="gantt-week-day">${escapeHtml(label)}</span>`;
+    const dayControl = `<button type="button" class="gantt-week-day" data-all-day-date="${date}" title="Add all day event">${escapeHtml(label)}</button>`;
     const draft = ganttCreateDraft?.date === date ? ganttCreateDraftMarkup(timeline.span, date) : '';
     const nowLine = date === today ? ganttNowLineMarkup(timeline) : '';
     return `
@@ -10162,6 +10397,7 @@ function closeGanttChart(options = {}) {
   hideSideEventMenu();
   hideSideEventHint();
   closeSideEventHelp();
+  closeAllDayEventModal();
   closeWeekSprintModal();
   closeGanttWindowModal();
   ganttView = 'day';
@@ -10239,13 +10475,8 @@ function finishGanttEdit(changed, options = {}) {
   commitSchedulerGesture();
   if (ganttTarget?.kind !== 'planned' || isGanttWeekView()) syncFreeTimeTasks();
   sortBraindumpSchedule();
-  if (sprintSchedulerOpen && state.mode === 'focus') {
-    syncTodayScheduleIntoQueue({ force: true });
-  }
   persist(options.schedulerDrop ? { schedulerDrop: true } : undefined);
   renderGanttChart();
-  if (sprintSchedulerOpen && isDesignSprintFocus()) renderDesignSprintBar();
-  else if (sprintSchedulerOpen && state.mode === 'focus') renderFocusView();
   renderEditView();
 }
 
@@ -11630,13 +11861,33 @@ function ganttSegmentNameHtml(task, index, sessionId) {
   return `<span class="gantt-segment-label">${check}<span class="gantt-segment-name">${escapeHtml(task.text || 'Task')}</span>${billable}${taskSubtaskBadgeHtml(task)}</span>`;
 }
 
+function ganttCreateDraftColor() {
+  if (!ganttCreateDraft?.sessionId) return null;
+  return sessionScheduleColor(getPlannedSession(ganttCreateDraft.sessionId));
+}
+
+function applyGanttCreateDraftColor() {
+  const segment = ganttChart?.querySelector('.gantt-segment--naming');
+  const color = ganttCreateDraftColor();
+  if (!segment || !color) return;
+  segment.classList.add('gantt-segment--session-color');
+  segment.classList.toggle('gantt-segment--on-dark', ganttFillNeedsLightText(color));
+  segment.style.setProperty('--gantt-fill', color);
+  segment.style.background = color;
+}
+
 function ganttCreateDraftMarkup(span, date) {
   if (!ganttCreateDraft || !span) return '';
   if (date && ganttCreateDraft.date !== date) return '';
   if (!date && ganttCreateDraft.date) return '';
   const { start, dur } = ganttCreateDraft;
+  const color = ganttCreateDraftColor();
+  const colorClass = color
+    ? ` gantt-segment--session-color${ganttFillNeedsLightText(color) ? ' gantt-segment--on-dark' : ''}`
+    : '';
+  const colorStyle = color ? `--gantt-fill:${color};background:${color};` : '';
   return `
-    <div class="gantt-segment gantt-segment--naming gantt-segment--cap-left gantt-segment--cap-right" style="left:${(start / span) * 100}%;width:${(dur / span) * 100}%;">
+    <div class="gantt-segment gantt-segment--naming gantt-segment--cap-left gantt-segment--cap-right${colorClass}" style="left:${(start / span) * 100}%;width:${(dur / span) * 100}%;${colorStyle}">
       <input class="gantt-create-input" type="text" maxlength="120" aria-label="Task name" placeholder="Task name" />
     </div>
   `;
@@ -11644,12 +11895,179 @@ function ganttCreateDraftMarkup(span, date) {
 
 function cancelGanttCreateDraft() {
   if (!ganttCreateDraft) return;
+  hideGanttSessionPicker();
   ganttCreateDraft = null;
   renderGanttChart();
 }
 
+let ganttSessionPickerOpen = false;
+let ganttSessionPickerHighlightId = null;
+
+function ganttCreateDraftSessionId() {
+  return ganttCreateDraft?.sessionId
+    || (isGanttWeekView() ? BRAINDUMP_SESSION_ID : ganttTarget?.sessionId)
+    || BRAINDUMP_SESSION_ID;
+}
+
+function ganttSessionPickerSearchEl() {
+  return document.getElementById('gantt-session-picker-search');
+}
+
+function ganttSessionPickerListEl() {
+  return document.getElementById('gantt-session-picker-list');
+}
+
+function ganttSessionPickerQuery() {
+  return (ganttSessionPickerSearchEl()?.value || '').trim().toLowerCase();
+}
+
+function filteredGanttSessionPickerSessions() {
+  const query = ganttSessionPickerQuery();
+  const sessions = state.plannedSessions || [];
+  if (!query) return sessions;
+  return sessions.filter((session) => String(session?.name || '').toLowerCase().includes(query));
+}
+
+function hideGanttSessionPicker() {
+  ganttSessionPickerOpen = false;
+  ganttSessionPickerHighlightId = null;
+  const search = ganttSessionPickerSearchEl();
+  if (search) search.value = '';
+  document.getElementById('gantt-session-picker')?.classList.add('hidden');
+}
+
+function scrollGanttSessionPickerHighlightIntoView() {
+  ganttSessionPickerListEl()
+    ?.querySelector('.gantt-session-picker-item.is-highlighted')
+    ?.scrollIntoView({ block: 'nearest' });
+}
+
+function setGanttSessionPickerHighlight(sessionId) {
+  ganttSessionPickerHighlightId = sessionId || null;
+  ganttSessionPickerListEl()?.querySelectorAll('.gantt-session-picker-item').forEach((item) => {
+    item.classList.toggle('is-highlighted', item.dataset.sessionId === ganttSessionPickerHighlightId);
+  });
+  scrollGanttSessionPickerHighlightIntoView();
+}
+
+function renderGanttSessionPickerList({ preserveHighlight = true } = {}) {
+  const list = ganttSessionPickerListEl();
+  if (!list) return;
+  const currentId = ganttCreateDraftSessionId();
+  const sessions = filteredGanttSessionPickerSessions();
+  if (!sessions.length) {
+    const emptyLabel = ganttSessionPickerQuery() ? 'No matching sessions' : 'No sessions';
+    list.innerHTML = `<div class="gantt-session-picker-empty">${emptyLabel}</div>`;
+    ganttSessionPickerHighlightId = null;
+    return;
+  }
+  const ids = sessions.map((session) => session.id);
+  if (!preserveHighlight || !ids.includes(ganttSessionPickerHighlightId)) {
+    ganttSessionPickerHighlightId = ids.includes(currentId) ? currentId : ids[0];
+  }
+  list.innerHTML = sessions.map((session) => `
+    <button
+      type="button"
+      class="gantt-session-picker-item${session.id === currentId ? ' is-current' : ''}${session.id === ganttSessionPickerHighlightId ? ' is-highlighted' : ''}"
+      data-session-id="${escapeHtml(session.id)}"
+      role="menuitem"
+    >${escapeHtml(session.name)}</button>
+  `).join('');
+  scrollGanttSessionPickerHighlightIntoView();
+}
+
+function positionOpenGanttSessionPicker() {
+  const picker = document.getElementById('gantt-session-picker');
+  const input = ganttChart?.querySelector('.gantt-segment--naming .gantt-create-input');
+  if (!picker || picker.classList.contains('hidden') || !input) return;
+  const rect = input.getBoundingClientRect();
+  positionGanttPopup(picker, rect.left, rect.bottom + 6);
+}
+
+function moveGanttSessionPickerHighlight(delta) {
+  const sessions = filteredGanttSessionPickerSessions();
+  if (!sessions.length) return;
+  const ids = sessions.map((session) => session.id);
+  let index = ids.indexOf(ganttSessionPickerHighlightId);
+  if (index < 0) index = delta > 0 ? -1 : 0;
+  index = (index + delta + ids.length) % ids.length;
+  setGanttSessionPickerHighlight(ids[index]);
+}
+
+function chooseHighlightedGanttCreateSession() {
+  if (!ganttSessionPickerHighlightId) return;
+  chooseGanttCreateSession(ganttSessionPickerHighlightId);
+}
+
+function handleGanttSessionPickerKeydown(event) {
+  if (!ganttSessionPickerOpen) return false;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    event.stopPropagation();
+    moveGanttSessionPickerHighlight(1);
+    return true;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    event.stopPropagation();
+    moveGanttSessionPickerHighlight(-1);
+    return true;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    event.stopPropagation();
+    chooseHighlightedGanttCreateSession();
+    return true;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    hideGanttSessionPicker();
+    ganttChart?.querySelector('.gantt-segment--naming .gantt-create-input')?.focus();
+    return true;
+  }
+  return false;
+}
+
+function showGanttSessionPicker() {
+  const picker = document.getElementById('gantt-session-picker');
+  const input = ganttChart?.querySelector('.gantt-segment--naming .gantt-create-input');
+  const search = ganttSessionPickerSearchEl();
+  if (!picker || !ganttCreateDraft || !input) return;
+  if (search) search.value = '';
+  ganttSessionPickerHighlightId = ganttCreateDraftSessionId();
+  renderGanttSessionPickerList({ preserveHighlight: false });
+  picker.classList.remove('hidden');
+  ganttSessionPickerOpen = true;
+  positionOpenGanttSessionPicker();
+  search?.focus();
+}
+
+function chooseGanttCreateSession(sessionId) {
+  if (!ganttCreateDraft || !getPlannedSession(sessionId)) return;
+  ganttCreateDraft.sessionId = sessionId;
+  hideGanttSessionPicker();
+  applyGanttCreateDraftColor();
+  const input = ganttChart?.querySelector('.gantt-segment--naming .gantt-create-input');
+  input?.focus();
+}
+
 function insertGanttCreatedTask(task) {
   if (!ganttTarget) return;
+  const chosenSessionId = ganttCreateDraft?.sessionId || task?.sessionId || null;
+  if (chosenSessionId && getPlannedSession(chosenSessionId) && ganttTarget.kind !== 'quickStart') {
+    const session = getPlannedSession(chosenSessionId);
+    const normalized = normalizeBraindumpTask(task);
+    const at = session.tasks.findIndex((item) => (
+      item.windowStartMinutes != null
+      && normalized.windowStartMinutes != null
+      && item.windowStartMinutes > normalized.windowStartMinutes
+    ));
+    if (at < 0) session.tasks.push(normalized);
+    else session.tasks.splice(at, 0, normalized);
+    state.expandedSessionIds.add(session.id);
+    return;
+  }
   if (isGanttWeekView()) {
     ensureBraindumpSession();
     getBraindumpSession().tasks.push(normalizeBraindumpTask(task));
@@ -11684,6 +12102,7 @@ function insertGanttCreatedTask(task) {
 function commitGanttCreateDraft(name) {
   const draft = ganttCreateDraft;
   const text = (name || '').trim();
+  hideGanttSessionPicker();
   ganttCreateDraft = null;
   if (!draft || !text || !ganttTarget) {
     renderGanttChart();
@@ -11698,6 +12117,7 @@ function commitGanttCreateDraft(name) {
     windowStartMinutes: timelineClock(timeline, draft.start),
     scheduledDate: date,
     createdAt,
+    sessionId: draft.sessionId || null,
   });
   const createdTask = [
     ...(state.sessionTasks || []),
@@ -11720,16 +12140,29 @@ function bindGanttCreateInput() {
   if (!input) return;
   input.addEventListener('keydown', (event) => {
     event.stopPropagation();
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      showGanttSessionPicker();
+      return;
+    }
+    if (ganttSessionPickerOpen && handleGanttSessionPickerKeydown(event)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
+      hideGanttSessionPicker();
       commitGanttCreateDraft(input.value);
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      if (ganttSessionPickerOpen) {
+        hideGanttSessionPicker();
+        input.focus();
+        return;
+      }
       cancelGanttCreateDraft();
     }
   });
   input.addEventListener('blur', () => {
     if (!ganttCreateDraft) return;
+    if (ganttSessionPickerOpen) return;
     const text = input.value.trim();
     if (!text) cancelGanttCreateDraft();
     else commitGanttCreateDraft(text);
@@ -11863,6 +12296,14 @@ function beginGanttRename(segment) {
 }
 
 function onGanttSegmentDblClick(e) {
+  const allDay = e.target.closest('.gantt-all-day-event');
+  if (allDay && !allDay.classList.contains('gantt-all-day-event--naming') && !allDay.classList.contains('gantt-all-day-event--draft')) {
+    if (sideEventById(allDay.dataset.sideId)?.subscriptionId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openAllDayEventModal({ date: sideEventById(allDay.dataset.sideId)?.scheduledDate, eventId: allDay.dataset.sideId });
+    return;
+  }
   const side = e.target.closest('.gantt-side-event');
   if (side && !side.classList.contains('gantt-side-event--naming') && !side.classList.contains('gantt-side-event--draft')) {
     if (sideEventById(side.dataset.sideId)?.subscriptionId) return;
@@ -11895,7 +12336,15 @@ function onGanttPointerDown(e) {
   if (ganttSwapAnimating) return;
   if (e.target.closest('[data-week-sprint]')) return;
   if (ganttCreateDraft || sideEventDraft || sideEventRenameId != null || e.target.closest('.gantt-create-input, .gantt-segment--naming, .gantt-side-event--naming')) return;
-  if (e.target.closest('.gantt-all-day-event')) {
+  const allDayHit = e.target.closest('.gantt-all-day-event');
+  if (allDayHit) {
+    const allDayEvent = sideEventById(allDayHit.dataset.sideId);
+    if (allDayEvent && !allDayEvent.subscriptionId) {
+      e.preventDefault();
+      e.stopPropagation();
+      openAllDayEventModal({ date: allDayEvent.scheduledDate, eventId: allDayEvent.id });
+      return;
+    }
     e.preventDefault();
     return;
   }
@@ -11943,7 +12392,43 @@ function onGanttPointerDown(e) {
 
 function hideGanttColorMenu() {
   ganttColorTaskIndex = null;
+  ganttColorSessionId = null;
   ganttColorMenu?.classList.add('hidden');
+}
+
+function showSessionColorMenu(sessionId, x, y) {
+  const session = getPlannedSession(sessionId);
+  if (!session || !ganttColorMenu) return;
+  ensureSessionGanttColor(session);
+  ganttColorTaskIndex = null;
+  ganttColorSessionId = sessionId;
+  const current = normalizeGanttColor(session.ganttColor);
+  ganttColorMenu.setAttribute('aria-label', 'Session color');
+  ganttColorMenu.innerHTML = `
+    <p class="gantt-color-menu-title">Session Color</p>
+    ${ganttColorOptionsMarkup(current)}
+  `;
+  ganttColorMenu.classList.remove('hidden');
+  ganttColorMenu.style.left = '0px';
+  ganttColorMenu.style.top = '0px';
+  const rect = ganttColorMenu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+  ganttColorMenu.style.left = `${left}px`;
+  ganttColorMenu.style.top = `${top}px`;
+}
+
+function setSessionGanttColor(colorId) {
+  const session = getPlannedSession(ganttColorSessionId);
+  const color = normalizeGanttColor(colorId);
+  const remembered = rememberRecentGanttColor(color);
+  hideGanttColorMenu();
+  if (!session || !color) return;
+  if (session.ganttColor === color && !remembered) return;
+  session.ganttColor = color;
+  persist();
+  renderEditView();
+  if (ganttModal && !ganttModal.classList.contains('hidden')) renderGanttChart();
 }
 
 function ganttTasksForEntry(entry) {
@@ -11976,6 +12461,7 @@ function showGanttColorMenu(taskIndex, x, y) {
   const entry = ganttEntryByIndex(taskIndex);
   if (!entry || !ganttColorMenu) return;
   ganttColorTaskIndex = taskIndex;
+  ganttColorSessionId = null;
   const current = entry.task.ganttColorCustom ? normalizeGanttColor(entry.task.ganttColor) : null;
   const completeAction = entry.task.freeTime || entry.store === 'quickStart'
     ? ''
@@ -11986,6 +12472,7 @@ function showGanttColorMenu(taskIndex, x, y) {
     ? ganttColorMenuAction('gantt-color-menu-return', 'data-gantt-return', 'Move back to session', GANTT_COLOR_MENU_ICONS.return)
     : '';
   const deleteAction = ganttColorMenuAction('gantt-color-menu-delete', 'data-gantt-delete', 'Delete task', GANTT_COLOR_MENU_ICONS.delete);
+  ganttColorMenu.setAttribute('aria-label', 'Task color');
   ganttColorMenu.innerHTML = `
     ${ganttColorOptionsMarkup(current)}
     <div class="gantt-color-menu-actions">
@@ -12076,13 +12563,14 @@ function onGanttColorMenuClick(e) {
   if (e.target.closest('[data-gantt-color-add]')) {
     e.preventDefault();
     e.stopPropagation();
-    openGanttCustomColorPicker('task');
+    openGanttCustomColorPicker(ganttColorSessionId ? 'session' : 'task');
     return;
   }
   const swatch = e.target.closest('[data-gantt-color]');
   if (!swatch) return;
   e.stopPropagation();
-  setGanttTaskColor(swatch.dataset.ganttColor);
+  if (ganttColorSessionId) setSessionGanttColor(swatch.dataset.ganttColor);
+  else setGanttTaskColor(swatch.dataset.ganttColor);
 }
 
 function removeQueueTask(task) {
@@ -12245,6 +12733,11 @@ function uncompleteGanttTask() {
 function onGanttColorMenuDismiss(e) {
   if (ganttSideMenu && !ganttSideMenu.classList.contains('hidden') && !ganttSideMenu.contains(e.target)) {
     if (!e.target.closest('#gantt-custom-color')) hideSideEventMenu();
+  }
+  const sessionPicker = document.getElementById('gantt-session-picker');
+  if (sessionPicker && !sessionPicker.classList.contains('hidden') && !sessionPicker.contains(e.target)) {
+    hideGanttSessionPicker();
+    ganttChart?.querySelector('.gantt-segment--naming .gantt-create-input')?.focus();
   }
   if (!ganttColorMenu || ganttColorMenu.classList.contains('hidden')) return;
   if (ganttColorMenu.contains(e.target) || e.target.closest('#gantt-custom-color')) return;
@@ -13253,6 +13746,18 @@ function onGanttWeekSprintClick(e) {
   requestWeekSprint(button.dataset.weekSprint);
 }
 
+function onGanttAllDayDateClick(e) {
+  if (!isGanttWeekView()) return;
+  if (e.target.closest('[data-week-sprint], .gantt-all-day-event, .gantt-create-input, input, button.gantt-week-play')) return;
+  const dateEl = e.target.closest('[data-all-day-date], [data-all-day-slot], .gantt-week-label');
+  if (!dateEl) return;
+  const row = dateEl.closest('.gantt-week-row');
+  if (!row?.dataset.date) return;
+  e.preventDefault();
+  e.stopPropagation();
+  beginAllDaySideEventDraft(row.dataset.date);
+}
+
 function onGanttWeekSprintKeydown(e) {
   if (e.key !== 'Escape' || !ganttWeekSprintModal || ganttWeekSprintModal.classList.contains('hidden')) return;
   e.preventDefault();
@@ -13475,11 +13980,15 @@ function setupGanttInteractions() {
   ganttChart?.addEventListener('pointerleave', hideSideEventHint);
   ganttChart?.addEventListener('dblclick', onGanttSegmentDblClick);
   ganttChart?.addEventListener('click', onGanttWeekSprintClick);
+  ganttChart?.addEventListener('click', onGanttAllDayDateClick);
   ganttChart?.addEventListener('contextmenu', onGanttContextMenu);
   ganttUnscheduled?.addEventListener('click', onGanttUnscheduledClick);
   ganttUnscheduled?.addEventListener('pointerdown', onGanttChipPointerDown);
   ganttColorMenu?.addEventListener('click', onGanttColorMenuClick);
-  bindGanttHexForm(ganttColorMenu, setGanttTaskColor);
+  bindGanttHexForm(ganttColorMenu, (hex) => {
+    if (ganttColorSessionId) setSessionGanttColor(hex);
+    else setGanttTaskColor(hex);
+  });
   document.getElementById('gantt-custom-color')?.addEventListener('change', (event) => {
     const hex = normalizeGanttHex(event.target.value);
     if (!hex) return;
@@ -13488,17 +13997,80 @@ function setupGanttInteractions() {
       setSideEventColor(hex);
       return;
     }
+    if (event.target.dataset.target === 'session') {
+      ganttColorSessionId = event.target.dataset.sessionId || null;
+      setSessionGanttColor(hex);
+      return;
+    }
+    if (event.target.dataset.target === 'allDay') {
+      setAllDayEventModalColor(hex);
+      return;
+    }
     const index = Number(event.target.dataset.taskIndex);
     if (!Number.isFinite(index)) return;
     ganttColorTaskIndex = index;
     setGanttTaskColor(hex);
   });
+  document.getElementById('gantt-session-picker')?.addEventListener('mousedown', (event) => {
+    if (event.target.closest('.gantt-session-picker-search')) return;
+    event.preventDefault();
+  });
+  document.getElementById('gantt-session-picker')?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-session-id]');
+    if (!item) return;
+    event.preventDefault();
+    event.stopPropagation();
+    chooseGanttCreateSession(item.dataset.sessionId);
+  });
+  document.getElementById('gantt-session-picker')?.addEventListener('mouseover', (event) => {
+    const item = event.target.closest('[data-session-id]');
+    if (!item || !ganttSessionPickerOpen) return;
+    setGanttSessionPickerHighlight(item.dataset.sessionId);
+  });
+  document.getElementById('gantt-session-picker-search')?.addEventListener('input', () => {
+    if (!ganttSessionPickerOpen) return;
+    renderGanttSessionPickerList({ preserveHighlight: true });
+    positionOpenGanttSessionPicker();
+  });
+  document.getElementById('gantt-session-picker-search')?.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      return;
+    }
+    handleGanttSessionPickerKeydown(event);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!ganttSessionPickerOpen) return;
+    handleGanttSessionPickerKeydown(event);
+  }, true);
   ganttSideMenu?.addEventListener('click', onSideEventMenuClick);
   bindGanttHexForm(ganttSideMenu, setSideEventColor);
   sideEventHelpModal?.addEventListener('click', (event) => {
     if (event.target === sideEventHelpModal) closeSideEventHelp();
   });
   document.getElementById('side-event-help-ok')?.addEventListener('click', closeSideEventHelp);
+  allDayEventSaveBtn?.addEventListener('click', saveAllDayEventModal);
+  allDayEventCancelBtn?.addEventListener('click', closeAllDayEventModal);
+  allDayEventModal?.addEventListener('click', (event) => {
+    if (event.target === allDayEventModal) closeAllDayEventModal();
+  });
+  allDayEventNameInput?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    saveAllDayEventModal();
+  });
+  allDayEventColors?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-gantt-color-add]')) {
+      event.preventDefault();
+      openGanttCustomColorPicker('allDay');
+      return;
+    }
+    const swatch = event.target.closest('[data-gantt-color]');
+    if (!swatch) return;
+    setAllDayEventModalColor(swatch.dataset.ganttColor);
+  });
+  bindGanttHexForm(allDayEventColors, setAllDayEventModalColor);
   document.addEventListener('pointerdown', onGanttColorMenuDismiss, true);
   document.addEventListener('keydown', onGanttWeekSprintKeydown);
   ganttDoneBtn?.addEventListener('click', closeGanttChart);
@@ -15178,11 +15750,69 @@ function positionTaskDetailSelectMenu(triggerEl, menuEl) {
   menuEl.style.top = `${rect.bottom + gap}px`;
 }
 
+function taskDetailMoveOptionButtons() {
+  return [...(taskDetailMoveMenu?.querySelectorAll('.task-detail-select-option') || [])];
+}
+
+function setTaskDetailMoveHighlight(value) {
+  taskDetailMoveHighlightValue = value || '';
+  taskDetailMoveOptionButtons().forEach((option) => {
+    const isHighlighted = option.getAttribute('data-value') === taskDetailMoveHighlightValue;
+    option.classList.toggle('is-highlighted', isHighlighted);
+    if (isHighlighted) option.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function moveTaskDetailMoveHighlight(delta) {
+  const options = taskDetailMoveOptionButtons();
+  if (!options.length) return;
+  const values = options.map((option) => option.getAttribute('data-value') || '');
+  let index = values.indexOf(taskDetailMoveHighlightValue);
+  if (index < 0) index = delta > 0 ? -1 : 0;
+  index = (index + delta + values.length) % values.length;
+  setTaskDetailMoveHighlight(values[index]);
+}
+
+function chooseTaskDetailMoveValue(value) {
+  if (!value) return;
+  taskDetailMoveListId = value;
+  closeTaskDetailMoveMenu();
+  updateTaskDetailMoveTriggerLabel();
+  taskDetailMoveTrigger?.focus();
+}
+
+function chooseHighlightedTaskDetailMove() {
+  chooseTaskDetailMoveValue(taskDetailMoveHighlightValue || taskDetailMoveListId);
+}
+
+function handleTaskDetailMoveMenuKeydown(event) {
+  if (!isTaskDetailModalOpen()) return false;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!taskDetailMoveMenuOpen) {
+      openTaskDetailMoveMenu();
+      return true;
+    }
+    moveTaskDetailMoveHighlight(event.key === 'ArrowDown' ? 1 : -1);
+    return true;
+  }
+  if (!taskDetailMoveMenuOpen) return false;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    event.stopPropagation();
+    chooseHighlightedTaskDetailMove();
+    return true;
+  }
+  return false;
+}
+
 function closeTaskDetailMoveMenu() {
   if (!taskDetailMoveMenu || !taskDetailMoveTrigger) return;
   taskDetailMoveMenu.classList.add('hidden');
   taskDetailMoveTrigger.setAttribute('aria-expanded', 'false');
   taskDetailMoveMenuOpen = false;
+  taskDetailMoveHighlightValue = '';
   resetTaskDetailSelectMenuStyles(taskDetailMoveMenu);
   document.removeEventListener('click', handleTaskDetailMoveOutsideClick, true);
 }
@@ -15197,6 +15827,8 @@ function openTaskDetailMoveMenu() {
   positionTaskDetailSelectMenu(taskDetailMoveTrigger, taskDetailMoveMenu);
   taskDetailMoveTrigger.setAttribute('aria-expanded', 'true');
   taskDetailMoveMenuOpen = true;
+  const values = options.map((option) => option.value);
+  setTaskDetailMoveHighlight(values.includes(taskDetailMoveListId) ? taskDetailMoveListId : values[0]);
   requestAnimationFrame(() => {
     document.addEventListener('click', handleTaskDetailMoveOutsideClick, true);
   });
@@ -15217,13 +15849,42 @@ function handleTaskDetailMoveTriggerClick(event) {
   openTaskDetailMoveMenu();
 }
 
+function taskDetailSessionShortcutBlocked() {
+  if (!appAlertModal.classList.contains('hidden')) return true;
+  if (!billableModal.classList.contains('hidden')) return true;
+  if (!archiveSessionModal.classList.contains('hidden')) return true;
+  if (!deleteSessionForeverModal.classList.contains('hidden')) return true;
+  if (!clearSessionModal.classList.contains('hidden')) return true;
+  if (!completeTaskModal.classList.contains('hidden')) return true;
+  return false;
+}
+
+function focusTaskDetailSessionSelector() {
+  if (!isTaskDetailModalOpen() || !taskDetailMoveTrigger || taskDetailMoveTrigger.disabled) return;
+  closeTaskDetailTemplateMenu();
+  closeTaskDetailOverflowMenu();
+  closeTaskDetailSubtaskMenus();
+  taskDetailMoveTrigger.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  taskDetailMoveTrigger.focus();
+  if (!taskDetailMoveMenuOpen) openTaskDetailMoveMenu();
+}
+
+function handleTaskDetailSessionShortcut(event) {
+  if (isShortcutRecording()) return;
+  if (!isTaskDetailModalOpen()) return;
+  if (taskDetailSessionShortcutBlocked()) return;
+  if (event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+  if (event.key.toLowerCase() !== 'l') return;
+  event.preventDefault();
+  event.stopPropagation();
+  focusTaskDetailSessionSelector();
+}
+
 function handleTaskDetailMoveOptionClick(event) {
   const option = event.target.closest('.task-detail-select-option');
   if (!option) return;
   event.stopPropagation();
-  taskDetailMoveListId = option.getAttribute('data-value') || '';
-  closeTaskDetailMoveMenu();
-  updateTaskDetailMoveTriggerLabel();
+  chooseTaskDetailMoveValue(option.getAttribute('data-value') || '');
 }
 
 function closeTaskDetailTemplateMenu() {
@@ -15810,6 +16471,10 @@ async function appendTaskToListTemplate(templateId, task) {
   const target = getTaskDetailTarget();
   const sourceTask = target?.task || task;
   const templateTask = withoutCompletionFields(normalizeBraindumpTask(sourceTask));
+  const sourceSessionId = target?.listId && isPlannedList(target.listId)
+    ? getPlannedSessionIdFromListId(target.listId)
+    : (sourceTask?.sourceSessionId || '');
+  if (sourceSessionId && getPlannedSession(sourceSessionId)) templateTask.defaultSessionId = sourceSessionId;
 
   if (templateTask.attachments?.length) {
     const result = await window.slashIt.copyAttachmentsForTemplate(templateTask.attachments);
@@ -15827,6 +16492,8 @@ async function appendTaskToListTemplate(templateId, task) {
 async function buildTemplateTasksFromPending(tasks) {
   return Promise.all(tasks.map(async (task) => {
     const normalized = withoutCompletionFields(normalizeBraindumpTask(task));
+    const defaultSessionId = typeof task?.defaultSessionId === 'string' ? task.defaultSessionId.trim() : '';
+    if (defaultSessionId) normalized.defaultSessionId = defaultSessionId;
     if (!normalized.attachments?.length) return normalized;
     const result = await window.slashIt.copyAttachmentsForTemplate(normalized.attachments);
     if (result.attachments?.length) normalized.attachments = result.attachments;
@@ -18448,6 +19115,11 @@ function renderPlannedSessionName(session, isExpanded) {
   return `<span class="planned-session-name">${escapeHtml(session.name)}</span>`;
 }
 
+function renderPlannedSessionColorButton(session) {
+  const color = ganttColorValue(ensureSessionGanttColor(session));
+  return `<button type="button" class="planned-session-color" data-session-color="${escapeHtml(session.id)}" style="--session-color:${color};" aria-label="Session color" title="Session color"></button>`;
+}
+
 function renderPlannedSessionArchiveButton(session) {
   if (isReservedPlannedSession(session.id)) return '';
   const quickDelete = metaKeyHeld;
@@ -18620,6 +19292,7 @@ function renderPlannedSessionBlock(session, options = {}) {
       </button>
       <div class="planned-session-title">
         ${renderPlannedSessionName(session, isExpanded)}
+        ${renderPlannedSessionColorButton(session)}
       </div>
       <div class="planned-session-header-actions">
         ${renderSessionEarningsBadge(session)}
@@ -18680,13 +19353,23 @@ function renderPlannedSessionBlock(session, options = {}) {
   });
 
   header.addEventListener('click', (e) => {
-    if (e.target.closest('.planned-session-name-input, .planned-session-toggle, .planned-session-archive-btn, .session-billable-btn, .session-window-btn, .session-window-badge, .session-send-to-queue-btn, .session-estimate-badge, .session-earnings-badge')) return;
+    if (e.target.closest('.planned-session-name-input, .planned-session-toggle, .planned-session-archive-btn, .planned-session-color, .session-billable-btn, .session-window-btn, .session-window-badge, .session-send-to-queue-btn, .session-estimate-badge, .session-earnings-badge')) return;
     if (!isExpanded) expandSession(session.id);
   });
   header.addEventListener('contextmenu', (e) => {
-    if (e.target.closest('.planned-session-name-input, .planned-session-toggle, .planned-session-archive-btn, .session-billable-btn, .session-window-btn, .session-window-badge, .session-send-to-queue-btn, .session-estimate-badge, .session-earnings-badge')) return;
+    if (e.target.closest('.planned-session-name-input, .planned-session-toggle, .planned-session-archive-btn, .planned-session-color, .session-billable-btn, .session-window-btn, .session-window-badge, .session-send-to-queue-btn, .session-estimate-badge, .session-earnings-badge')) return;
     showSessionContextMenu(e, session.id);
   });
+
+  const colorBtn = block.querySelector('.planned-session-color');
+  if (colorBtn) {
+    colorBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = colorBtn.getBoundingClientRect();
+      showSessionColorMenu(session.id, rect.left, rect.bottom + 6);
+    });
+  }
 
   const archiveBtn = block.querySelector('.planned-session-archive-btn');
   if (archiveBtn) {
@@ -19368,8 +20051,9 @@ function settingsMenuAnchors() {
 
 function liftSchedulerOverlay(el) {
   if (!el || !document.body.classList.contains('scheduler-open')) return;
-  if (!editView?.contains(el)) return;
-  document.body.appendChild(el);
+  if (editView?.contains(el) || el.parentElement === document.body) {
+    document.body.appendChild(el);
+  }
 }
 
 function positionSettingsMenu() {
@@ -22344,6 +23028,16 @@ function templateEditorSubtaskHtml(subtask = {}) {
   `;
 }
 
+function templateEditorSessionOptionsMarkup(selectedId) {
+  const selected = typeof selectedId === 'string' ? selectedId : '';
+  const options = [`<option value="">None</option>`];
+  (state.plannedSessions || []).forEach((session) => {
+    const isSelected = session.id === selected ? ' selected' : '';
+    options.push(`<option value="${escapeHtml(session.id)}"${isSelected}>${escapeHtml(session.name)}</option>`);
+  });
+  return options.join('');
+}
+
 function templateEditorTaskBlockHtml(task, index) {
   const subtasks = normalizeSubtasks(task?.subtasks);
   return `
@@ -22352,6 +23046,7 @@ function templateEditorTaskBlockHtml(task, index) {
         ${getTemplateEditorDragHandleHtml()}
         <input class="template-editor-input template-editor-task-text" type="text" value="${escapeHtml(task?.text || '')}" placeholder="Task" autocomplete="off" />
         <input class="template-editor-input template-editor-limit template-editor-task-limit" type="text" value="${escapeHtml(formatLimitField(task?.limitMs))}" placeholder="20m" autocomplete="off" />
+        <select class="template-editor-input template-editor-session" aria-label="Default session">${templateEditorSessionOptionsMarkup(task?.defaultSessionId)}</select>
         <button type="button" class="template-row-btn template-row-btn--danger" data-remove-task-row="${index}" aria-label="Remove task">×</button>
       </div>
       <div class="template-editor-subtasks">
@@ -23033,6 +23728,8 @@ function collectListEditorTasks() {
       };
     }).filter(Boolean);
     const task = { text: parsed.text, limitMs: parsed.limitMs };
+    const defaultSessionId = row.querySelector('.template-editor-session')?.value || '';
+    if (defaultSessionId) task.defaultSessionId = defaultSessionId;
     if (subtasks.length) task.subtasks = subtasks;
     return task;
   }).filter((task) => task.text);
@@ -23156,6 +23853,7 @@ function applySavedData(saved, { mergeLabsFromLocal = true } = {}) {
   state.sessionTasks = state.sessionTasks.filter((task) => !(task.freeTime && !task.completed));
   loadPlannedSessionsFromSaved(saved);
   loadArchivedPlannedSessionsFromSaved(saved);
+  ensureAllSessionGanttColors();
   state.activeSessionName = saved.activeSessionName || null;
   state.totalSessionMs = saved.totalSessionMs || 0;
   if (saved.timerView === 'earnings') {
@@ -25032,6 +25730,11 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener('keydown', handleUndoRedoShortcuts, true);
 document.addEventListener('keydown', handleEditModeEnterShortcuts, true);
 document.addEventListener('keydown', handleEditModeShortcuts, true);
+document.addEventListener('keydown', handleTaskDetailSessionShortcut, true);
+document.addEventListener('keydown', (event) => {
+  if (!taskDetailMoveMenuOpen && document.activeElement !== taskDetailMoveTrigger) return;
+  handleTaskDetailMoveMenuKeydown(event);
+}, true);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Meta' && !e.repeat) setMetaKeyHeld(true);
 });
@@ -25436,6 +26139,11 @@ taskDetailMenuBtn.addEventListener('click', handleTaskDetailMenuBtnClick);
 taskDetailOverflowMenu.addEventListener('click', (e) => e.stopPropagation());
 taskDetailMoveTrigger.addEventListener('click', handleTaskDetailMoveTriggerClick);
 taskDetailMoveMenu.addEventListener('click', handleTaskDetailMoveOptionClick);
+taskDetailMoveMenu.addEventListener('mouseover', (event) => {
+  const option = event.target.closest('.task-detail-select-option');
+  if (!option || !taskDetailMoveMenuOpen) return;
+  setTaskDetailMoveHighlight(option.getAttribute('data-value') || '');
+});
 taskDetailTemplateTrigger.addEventListener('click', handleTaskDetailTemplateTriggerClick);
 taskDetailTemplateMenu.addEventListener('click', handleTaskDetailTemplateOptionClick);
 wireTaskDetailTextInput(taskDetailNameInput);
@@ -25655,9 +26363,15 @@ taskDetailNewTemplateBtn.addEventListener('click', () => {
   applyTaskDetailModalChanges();
   const refreshed = getTaskDetailTarget();
   if (!refreshed) return;
+  const sourceSessionId = refreshed.listId && isPlannedList(refreshed.listId)
+    ? getPlannedSessionIdFromListId(refreshed.listId)
+    : (refreshed.task?.sourceSessionId || '');
   openSaveTemplateModal({
     defaultName: refreshed.task.text,
-    tasks: [normalizeBraindumpTask(refreshed.task)],
+    tasks: [{
+      ...normalizeBraindumpTask(refreshed.task),
+      ...(sourceSessionId ? { defaultSessionId: sourceSessionId } : {}),
+    }],
   });
 });
 taskDetailNameInput.addEventListener('keydown', (e) => {
@@ -25975,9 +26689,24 @@ document.addEventListener('keydown', (e) => {
       closeGanttWindowModal({ restoreFocus: true });
       return;
     }
+    if (isAllDayEventModalOpen()) {
+      e.preventDefault();
+      closeAllDayEventModal();
+      return;
+    }
     if (!ganttModal.classList.contains('hidden')) {
+      if (ganttSessionPickerOpen) {
+        e.preventDefault();
+        hideGanttSessionPicker();
+        ganttChart?.querySelector('.gantt-segment--naming .gantt-create-input')?.focus();
+        return;
+      }
       if (ganttCreateDraft) {
         cancelGanttCreateDraft();
+        return;
+      }
+      if (sideEventDraft) {
+        cancelSideEventDraft();
         return;
       }
       if (!ganttColorMenu.classList.contains('hidden')) {
@@ -26151,6 +26880,7 @@ function loadPlannedSessionsFromSaved(saved) {
   if (Array.isArray(saved.plannedSessions) && saved.plannedSessions.length > 0) {
     state.plannedSessions = saved.plannedSessions.map(normalizePlannedSession);
     ensureBraindumpSession();
+    ensureAllSessionGanttColors();
     normalizePlannedSessionOrder();
     loadExpandedSessionIds(saved);
     return;
@@ -26160,6 +26890,7 @@ function loadPlannedSessionsFromSaved(saved) {
     id: BRAINDUMP_SESSION_ID,
     name: 'Braindump',
     tasks: (saved.braindumpTasks || []).map(normalizeBraindumpTask),
+    ganttColor: randomSessionGanttColor(),
   }];
   normalizePlannedSessionOrder();
   state.expandedSessionIds = new Set();
@@ -26735,6 +27466,7 @@ async function init() {
   ]);
   applyLicenseStatus(cachedLicense);
   applySavedData(saved);
+  if (ensureAllSessionGanttColors()) persist({ skipUndoCheckpoint: true });
   const launchMode = saved.mode;
   routeToSavedMode(saved);
   updateShortcutSurfaces();

@@ -2633,8 +2633,28 @@ body > .planned-sessions-filter-menu {
   align-items: center;
 }
 
+.planned-session-color {
+  position: relative;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 0 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--session-color, var(--edit-muted));
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.planned-session-color::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+
 .planned-session-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   font-family: var(--mono);
   font-size: 15px;
@@ -4662,8 +4682,14 @@ button.task-date-pill:hover {
   transition: background 0.15s, color 0.15s;
 }
 
-.task-detail-select-option:hover {
+.task-detail-select-option:hover,
+.task-detail-select-option.is-highlighted {
   background: rgba(255, 255, 255, 0.08);
+}
+
+.task-detail-select-option.is-highlighted {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
 }
 
 .task-detail-select-option--selected {
@@ -5386,6 +5412,7 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
   align-self: stretch;
   gap: calc(6px * var(--edit-scale));
   min-height: calc(32px * var(--edit-scale));
+  cursor: pointer;
 }
 
 .gantt-week-day {
@@ -5404,6 +5431,10 @@ body.design-sprint-scheduler-open .gantt-view-toggle {
 
 button.gantt-week-day {
   cursor: pointer;
+}
+
+button.gantt-week-day:hover {
+  color: var(--accent);
 }
 
 button.gantt-week-day:hover,
@@ -5575,7 +5606,23 @@ button.gantt-week-day:hover,
   gap: calc(3px * var(--edit-scale));
   margin: 0 calc(var(--gantt-week-gap, 10px) * -1) 0 auto;
   padding: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.gantt-all-day-ghost {
+  flex: 0 0 calc(18px * var(--edit-scale));
+  width: calc(18px * var(--edit-scale));
+  border-radius: calc(3px * var(--edit-scale));
+  border: 1px dashed color-mix(in srgb, var(--text) 38%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  opacity: 0;
   pointer-events: none;
+}
+
+.gantt-all-day:hover .gantt-all-day-ghost,
+.gantt-week-label:hover .gantt-all-day-ghost {
+  opacity: 1;
 }
 
 .gantt-all-day-event {
@@ -5596,6 +5643,28 @@ button.gantt-week-day:hover,
   pointer-events: auto;
   user-select: none;
   -webkit-app-region: no-drag;
+}
+
+.gantt-all-day-event--naming,
+.gantt-all-day-event--draft {
+  flex-basis: calc(72px * var(--edit-scale));
+  width: calc(72px * var(--edit-scale));
+  overflow: visible;
+}
+
+.gantt-all-day-event--naming .gantt-side-input,
+.gantt-all-day-event--draft .gantt-side-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
 }
 
 .gantt-all-day-event .gantt-side-event-name {
@@ -5953,13 +6022,29 @@ button.gantt-week-day:hover,
 }
 
 .gantt-week-sprint-modal,
-#gantt-window-modal {
+#gantt-window-modal,
+.clear-session-modal--scheduler {
   z-index: 380;
+}
+
+.clear-session-modal--scheduler.clear-session-modal--stacked {
+  z-index: 381;
 }
 
 #gantt-window-modal .clear-session-modal-card {
   max-height: calc(100vh - 48px);
   overflow: auto;
+}
+
+.all-day-event-modal-card {
+  width: min(420px, calc(100% - 48px));
+}
+
+.all-day-event-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 calc(20px * var(--edit-scale));
 }
 
 .gantt-chart {
@@ -6273,6 +6358,23 @@ button.gantt-week-day:hover,
   z-index: 2;
   background: var(--accent);
   color: #1c140e;
+}
+
+.gantt-segment--naming.gantt-segment--session-color {
+  background: var(--gantt-fill, var(--accent));
+}
+
+.gantt-segment--naming.gantt-segment--session-color .gantt-create-input {
+  color: inherit;
+}
+
+.gantt-segment--naming.gantt-segment--session-color .gantt-create-input::placeholder {
+  color: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+.gantt-segment--naming.gantt-segment--on-dark,
+.gantt-segment--naming.gantt-segment--on-dark .gantt-create-input {
+  color: #fff;
 }
 
 .gantt-create-ghost {
@@ -6990,6 +7092,87 @@ body.scheduler-open:not(.design-sprint-scheduler-open) .gantt-stage--week.gantt-
   color: var(--accent);
 }
 
+.gantt-session-picker {
+  min-width: 168px;
+  overflow: hidden;
+}
+
+.gantt-color-menu.gantt-session-picker {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.gantt-session-picker-search {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.gantt-session-picker-search::placeholder {
+  color: var(--edit-muted);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.gantt-session-picker-search:focus {
+  border-color: var(--accent);
+}
+
+.gantt-session-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.gantt-session-picker-item {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.gantt-session-picker-item:hover,
+.gantt-session-picker-item.is-highlighted {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.gantt-session-picker-empty {
+  padding: 4px 8px;
+  color: var(--edit-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .gantt-color-menu {
   position: fixed;
   z-index: 360;
@@ -7003,6 +7186,16 @@ body.scheduler-open:not(.design-sprint-scheduler-open) .gantt-stage--week.gantt-
   border-radius: 14px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   -webkit-app-region: no-drag;
+}
+
+.gantt-color-menu-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--edit-muted);
+  white-space: nowrap;
 }
 
 .gantt-color-swatches {
@@ -7938,6 +8131,11 @@ body.pomodoro-break .current-task {
 
 .template-editor-row .template-editor-limit {
   width: calc(64px * var(--edit-scale));
+  flex-shrink: 0;
+}
+
+.template-editor-row .template-editor-session {
+  width: calc(120px * var(--edit-scale));
   flex-shrink: 0;
 }
 

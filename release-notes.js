@@ -1,4 +1,29 @@
 const RELEASES = {
+  '1.0.32': {
+    releasedAt: '2026-12-20',
+    slides: [
+      {
+        title: 'All-day events from the date',
+        description: 'Hover a day on the week scheduler and a ghost outline appears. Click it to add an all-day event with a title, description, and color. The chip sits with the other all-day events, and you can open it later to edit or delete it.',
+      },
+      {
+        title: 'A color for every session',
+        description: 'Each session has a small color circle beside its name. Click the circle to pick a Session Color. New sessions get a color of their own. Tasks you schedule in that session use it unless you recolor the task.',
+      },
+      {
+        title: 'Templates can pick a session',
+        description: 'On the Templates screen, each task can have a default session. When you insert the template, that task lands in the chosen session if it still exists.',
+      },
+      {
+        title: 'Pick a session with Command-L',
+        description: 'While naming a new scheduler task, Command-L opens a compact session list. Search, use the arrow keys, and the draft takes that session’s color right away. In a task’s details, Command-L jumps to Move to session, and the arrow keys work there too.',
+      },
+      {
+        title: 'Archive and delete from the scheduler',
+        description: 'Archiving or deleting a session from the scheduler now shows the confirm dialog on top of the week, including Delete Forever.',
+      },
+    ],
+  },
   '1.0.31': {
     releasedAt: '2026-12-20',
     slides: [

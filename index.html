@@ -582,9 +582,30 @@
   <div id="gantt-color-menu" class="gantt-color-menu hidden" role="menu" aria-label="Task color"></div>
   <input id="gantt-custom-color" class="gantt-color-input" type="color" value="#FF7A3D" aria-label="Custom color" tabindex="-1" />
   <div id="gantt-side-menu" class="gantt-color-menu hidden" role="menu" aria-label="Side event"></div>
+  <div id="gantt-session-picker" class="gantt-color-menu gantt-session-picker hidden" role="menu" aria-label="Task session">
+    <input id="gantt-session-picker-search" class="gantt-session-picker-search" type="text" maxlength="80" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off" spellcheck="false" />
+    <div id="gantt-session-picker-list" class="gantt-session-picker-list"></div>
+  </div>
+
+  <div id="all-day-event-modal" class="clear-session-modal clear-session-modal--scheduler hidden" role="dialog" aria-modal="true" aria-labelledby="all-day-event-title">
+    <div class="clear-session-modal-card all-day-event-modal-card">
+      <h3 id="all-day-event-title" class="clear-session-modal-title">All day event</h3>
+      <label for="all-day-event-name-input" class="task-detail-label">Title</label>
+      <input id="all-day-event-name-input" type="text" class="task-detail-name-input" maxlength="120" autocomplete="off" />
+      <label for="all-day-event-description-input" class="task-detail-label">Description</label>
+      <textarea id="all-day-event-description-input" class="task-detail-notes-input" rows="4" placeholder="Add a description"></textarea>
+      <span class="task-detail-label">Color</span>
+      <div id="all-day-event-colors" class="all-day-event-colors"></div>
+      <div class="clear-session-modal-actions">
+        <button id="all-day-event-save-btn" class="clear-session-modal-btn" type="button">Add event</button>
+        <button id="all-day-event-cancel-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
   <div id="gantt-pointer-line" class="gantt-pointer-line" aria-hidden="true"></div>
   <div id="gantt-side-hint" class="gantt-side-hint" aria-hidden="true">Add Side Event +</div>
   <div id="gantt-task-hint" class="gantt-side-hint gantt-task-hint" aria-hidden="true">Add Task</div>
+  <div id="gantt-all-day-hint" class="gantt-side-hint gantt-task-hint" aria-hidden="true">Add All Day Event</div>
 
   <div id="gantt-week-sprint-modal" class="clear-session-modal gantt-week-sprint-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gantt-week-sprint-title">
     <div class="clear-session-modal-card">
