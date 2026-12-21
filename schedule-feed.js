@@ -209,8 +209,19 @@ function buildScheduleFeed(data, now = new Date()) {
 
   const sideEvents = Array.isArray(data?.sideEvents) ? data.sideEvents : [];
   sideEvents.forEach((event, index) => {
-    const block = sideEventBlock(event, index, rangeStartKey, rangeEndKey);
-    if (block) blocks.push(block);
+    allDayCoveredDates(event).forEach((date) => {
+      const block = sideEventBlock(
+        date === event?.scheduledDate ? event : { ...event, scheduledDate: date },
+        index,
+        rangeStartKey,
+        rangeEndKey,
+      );
+      if (!block) return;
+      if (event?.allDay && date !== event.scheduledDate) {
+        block.id = `${block.id}:${date}`;
+      }
+      blocks.push(block);
+    });
   });
 
   blocks.sort((a, b) => {
@@ -260,6 +271,22 @@ function finishBlock(block) {
   const title = typeof block.title === 'string' && block.title.trim() ? block.title.trim() : 'Untitled';
   if (!parseDateKey(block.date) || !isIsoInstant(block.start) || !isIsoInstant(block.end)) return null;
   return { ...block, title };
+}
+
+function allDayCoveredDates(event) {
+  const start = parseDateKey(event?.scheduledDate) ? event.scheduledDate : null;
+  if (!start) return [];
+  if (!event?.allDay) return [start];
+  const end = parseDateKey(event.endDate) && event.endDate >= start ? event.endDate : start;
+  const dates = [];
+  let cursor = start;
+  let guard = 0;
+  while (cursor <= end && guard < 400) {
+    dates.push(cursor);
+    cursor = addDays(cursor, 1);
+    guard += 1;
+  }
+  return dates;
 }
 
 function sideEventBlock(event, index, rangeStartKey, rangeEndKey) {

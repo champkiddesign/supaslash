@@ -182,7 +182,7 @@ function occurrenceId(uid, date, minutes) {
 }
 
 function sideEventDraft(partial) {
-  return {
+  const draft = {
     id: `cal:${partial.subscriptionId}:${partial.externalId}`,
     text: partial.text,
     scheduledDate: partial.scheduledDate,
@@ -194,6 +194,10 @@ function sideEventDraft(partial) {
     externalId: partial.externalId,
     allDay: !!partial.allDay,
   };
+  if (partial.allDay && isDateKey(partial.endDate) && partial.endDate > partial.scheduledDate) {
+    draft.endDate = partial.endDate;
+  }
+  return draft;
 }
 
 function instancesOf(event, rangeStart, rangeEnd) {
@@ -225,20 +229,23 @@ function blocksFromInstance(instance, { subscriptionId, color, rangeStart, range
     const end = instance.end instanceof Date && !Number.isNaN(instance.end.getTime())
       ? instance.end
       : new Date(instance.start.getTime() + DAY_MS);
-    eachAllDayKey(instance.start, end).forEach((date) => {
-      if (!dateInRange(date, rangeStart, rangeEnd)) return;
-      const externalId = occurrenceId(uid, date, null);
-      blocks.push(sideEventDraft({
-        subscriptionId,
-        color,
-        text,
-        scheduledDate: date,
-        windowStartMinutes: 0,
-        limitMs: DAY_MS,
-        externalId,
-        allDay: true,
-      }));
-    });
+    const keys = eachAllDayKey(instance.start, end);
+    if (!keys.length) return blocks;
+    const startDate = keys[0];
+    const endDate = keys[keys.length - 1];
+    const overlaps = keys.some((date) => dateInRange(date, rangeStart, rangeEnd));
+    if (!overlaps) return blocks;
+    blocks.push(sideEventDraft({
+      subscriptionId,
+      color,
+      text,
+      scheduledDate: startDate,
+      endDate,
+      windowStartMinutes: 0,
+      limitMs: DAY_MS,
+      externalId: occurrenceId(uid, startDate, null),
+      allDay: true,
+    }));
     return blocks;
   }
   if (!(instance.end instanceof Date) || Number.isNaN(instance.end.getTime())) return [];

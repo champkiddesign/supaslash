@@ -99,6 +99,7 @@ const state = {
   weekStartsOn: 0,
   hiddenWeekdays: [],
   scheduleDayCount: 7,
+  lastQueueDayKey: null,
   sideEvents: [],
   recentGanttColors: [],
   scheduleApiUrl: '',
@@ -540,6 +541,8 @@ const taskDetailOverflowMenu = document.getElementById('task-detail-overflow-men
 const taskDetailSessionBadge = document.getElementById('task-detail-session-badge');
 const taskDetailNameInput = document.getElementById('task-detail-name-input');
 const taskDetailLimitInput = document.getElementById('task-detail-limit-input');
+const taskDetailExcludeEstimate = document.getElementById('task-detail-exclude-estimate');
+const taskDetailExcludeInfo = document.getElementById('task-detail-exclude-info');
 const taskDetailBillableBtn = document.getElementById('task-detail-billable-btn');
 const taskDetailBillableOptions = document.getElementById('task-detail-billable-options');
 const taskDetailBillableRateInput = document.getElementById('task-detail-billable-rate-input');
@@ -3625,6 +3628,7 @@ function applyTaskDetailFields(normalized, task) {
   const subtasks = normalizeSubtasks(task?.subtasks);
   if (subtasks.length) normalized.subtasks = subtasks;
   applyTaskBillableFields(normalized, task);
+  if (task?.excludeFromDayEstimate) normalized.excludeFromDayEstimate = true;
   return normalized;
 }
 
@@ -6597,8 +6601,18 @@ function updateQuickStartConfirmEnabled() {
   quickStartConfirmBtn.disabled = collectQuickStartTasks().length === 0;
 }
 
+function schedulerScreenOpen() {
+  return !!(ganttModal && !ganttModal.classList.contains('hidden') && document.body.classList.contains('scheduler-open'));
+}
+
+function liftSchedulerModal(el) {
+  if (!el) return;
+  liftSchedulerOverlay(el);
+  el.classList.toggle('clear-session-modal--scheduler', schedulerScreenOpen());
+}
+
 function updateQuickStartSchedulerButton() {
-  const enabled = isLabsFeatureEnabled('scheduler');
+  const enabled = isLabsFeatureEnabled('scheduler') && !(schedulerScreenOpen() && ganttTarget?.kind !== 'quickStart');
   quickStartSchedulerBtn?.classList.toggle('hidden', !enabled);
   if (quickStartSchedulerBtn) quickStartSchedulerBtn.hidden = !enabled;
 }
@@ -6647,6 +6661,7 @@ function openQuickStartModal() {
   updateQuickStartBillableButton();
   updateQuickStartSchedulerButton();
   updateQuickStartConfirmEnabled();
+  liftSchedulerModal(quickStartModal);
   quickStartModal.classList.remove('hidden');
   requestAnimationFrame(() => {
     quickStartTaskList?.querySelector('.template-editor-task-text')?.focus();
@@ -6657,6 +6672,7 @@ let newSessionMenuAnchor = null;
 
 function hideNewSessionMenu() {
   newSessionMenu?.classList.add('hidden');
+  newSessionMenu?.classList.remove('new-session-menu--scheduler');
   newSessionMenuAnchor?.setAttribute('aria-expanded', 'false');
   newSessionMenuAnchor = null;
 }
@@ -6667,6 +6683,8 @@ function showNewSessionMenu(anchor) {
   newSessionMenuAnchor = anchor;
   anchor.setAttribute('aria-haspopup', 'menu');
   anchor.setAttribute('aria-expanded', 'true');
+  liftSchedulerOverlay(newSessionMenu);
+  newSessionMenu.classList.toggle('new-session-menu--scheduler', schedulerScreenOpen());
   newSessionMenu.classList.remove('hidden');
   const rect = anchor.getBoundingClientRect();
   const menuWidth = newSessionMenu.offsetWidth;
@@ -6763,6 +6781,7 @@ function closeQuickStartModal() {
     closeBillableModal(true);
   }
   quickStartModal.classList.add('hidden');
+  quickStartModal.classList.remove('clear-session-modal--scheduler');
   quickStartBillableDraft = null;
   quickStartSchedulerDraft = null;
 }
@@ -6857,6 +6876,10 @@ function startQuickStartSession() {
     showAppAlert('Enter an hourly rate to track billable time.', { title: 'Hourly rate required' });
     openBillableModal(QUICK_START_SESSION_ID);
     return;
+  }
+
+  if (ganttModal && !ganttModal.classList.contains('hidden') && ganttTarget?.kind !== 'quickStart') {
+    closeGanttChart({ immediate: true });
   }
 
   if (hasArchivableProgress()) {
@@ -7159,6 +7182,8 @@ function openBillableModal(sessionId) {
     sessionId === QUICK_START_SESSION_ID && !quickStartModal.classList.contains('hidden'),
   );
   updateBillableModalUI(session);
+  liftSchedulerModal(billableModal);
+  if (schedulerScreenOpen()) billableModal.classList.add('clear-session-modal--stacked');
   billableModal.classList.remove('hidden');
 
   if (session.hourlyRateEnabled) {
@@ -7185,6 +7210,7 @@ function closeBillableModal(revert = false) {
   billableSnapshot = null;
   billableModal.classList.add('hidden');
   billableModal.classList.remove('clear-session-modal--stacked');
+  billableModal.classList.remove('clear-session-modal--scheduler');
   if (wasQuickStart) {
     updateQuickStartBillableButton();
   } else {
@@ -8951,6 +8977,7 @@ function normalizeSideEvent(raw) {
     event.limitMs = 24 * 60 * 60 * 1000;
     const description = typeof raw.description === 'string' ? raw.description.trim() : '';
     if (description) event.description = description;
+    if (isDateKey(raw.endDate) && raw.endDate > event.scheduledDate) event.endDate = raw.endDate;
   }
   const subscriptionId = typeof raw.subscriptionId === 'string' ? raw.subscriptionId.trim() : '';
   const externalId = typeof raw.externalId === 'string' ? raw.externalId.trim() : '';
@@ -8961,6 +8988,7 @@ function normalizeSideEvent(raw) {
     event.lane = 'above';
     event.ganttColor = normalizeGanttColor(raw.ganttColor) || 'sky';
     if (raw.ganttColorCustom && normalizeGanttColor(raw.ganttColor)) event.ganttColorCustom = true;
+    if (event.allDay && isDateKey(raw.endDate) && raw.endDate > event.scheduledDate) event.endDate = raw.endDate;
   }
   return event;
 }
@@ -8994,8 +9022,31 @@ function sideEventsForLane(date, lane) {
   ));
 }
 
+function allDayEventEndDate(event) {
+  if (!event?.allDay || !isDateKey(event.scheduledDate)) return event?.scheduledDate || null;
+  return isDateKey(event.endDate) && event.endDate >= event.scheduledDate ? event.endDate : event.scheduledDate;
+}
+
+function allDayEventCoversDate(event, date) {
+  if (!event?.allDay || !isDateKey(date) || !isDateKey(event.scheduledDate)) return false;
+  const end = allDayEventEndDate(event);
+  return date >= event.scheduledDate && date <= end;
+}
+
+function daysBetweenDateKeys(from, to) {
+  const start = parseDateKey(from);
+  const end = parseDateKey(to);
+  if (!start || !end) return 0;
+  return Math.round((end.getTime() - start.getTime()) / 86400000);
+}
+
 function allDayEventsForDate(date) {
-  return (state.sideEvents || []).filter((event) => event.allDay && event.scheduledDate === date);
+  return (state.sideEvents || [])
+    .filter((event) => allDayEventCoversDate(event, date))
+    .sort((a, b) => {
+      if (a.scheduledDate !== b.scheduledDate) return a.scheduledDate < b.scheduledDate ? -1 : 1;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
 }
 
 function sideEventPlacement(event, timeline) {
@@ -9357,33 +9408,54 @@ function sideEventJointsMarkup(event, placed, span, timeline) {
 
 function allDayStripMarkup(date) {
   const events = allDayEventsForDate(date);
+  const loaded = typeof loadedWeekDates === 'function' ? loadedWeekDates() : [];
+  const firstLoaded = loaded[0] || date;
   const chips = events.map((event) => {
     const color = ganttColorValue(event.ganttColor || 'gray');
     const naming = sideEventRenameId === event.id;
     const readonly = !!event.subscriptionId;
+    const start = event.scheduledDate;
+    const end = allDayEventEndDate(event);
+    const spanStart = date === start || (date === firstLoaded && start < firstLoaded);
+    const spanEnd = date === end;
+    const continued = !spanStart;
     const source = readonly
       ? (calendarSubscriptionById(event.subscriptionId)?.name || 'Calendar')
       : 'All day';
-    const label = naming
+    const visibleDates = loaded.filter((day) => allDayEventCoversDate(event, day));
+    const midDate = visibleDates[Math.floor(visibleDates.length / 2)] || start;
+    const showName = date === midDate;
+    const label = naming && date === midDate
       ? `<input class="gantt-create-input gantt-side-input" type="text" maxlength="120" aria-label="All day event name" value="${escapeHtml(event.text || '')}" />`
-      : `<span class="gantt-side-event-name">${escapeHtml(event.text || 'Side event')}</span>`;
+      : showName
+        ? `<span class="gantt-side-event-name">${escapeHtml(event.text || 'Side event')}</span>`
+        : '';
+    const knobs = (!readonly && !naming)
+      ? `${date === start ? `<button type="button" class="gantt-all-day-joint gantt-all-day-joint--start" data-all-day-joint="start" aria-label="Stretch the start of ${escapeHtml(event.text || 'all day event')}"></button>` : ''}${date === end ? `<button type="button" class="gantt-all-day-joint gantt-all-day-joint--end" data-all-day-joint="end" aria-label="Stretch the end of ${escapeHtml(event.text || 'all day event')}"></button>` : ''}`
+      : '';
+    const dragging = ganttDrag?.sideId === event.id && String(ganttDrag.mode || '').startsWith('all-day-');
     const classes = [
       'gantt-all-day-event',
-      naming ? 'gantt-all-day-event--naming gantt-side-event--naming' : '',
+      naming && date === midDate ? 'gantt-all-day-event--naming gantt-side-event--naming' : '',
       readonly ? 'gantt-all-day-event--readonly' : '',
+      dragging ? 'gantt-all-day-event--dragging' : '',
+      start !== end && spanStart ? 'gantt-all-day-event--span-start' : '',
+      start !== end && continued && !spanEnd ? 'gantt-all-day-event--span-mid' : '',
+      start !== end && spanEnd && continued ? 'gantt-all-day-event--span-end' : '',
     ].filter(Boolean).join(' ');
     const title = naming
       ? 'All day event name'
       : readonly
         ? `${event.text}. ${source}`
-        : `${event.text}${event.description ? `. ${event.description}` : ''}. Click to edit. Right-click to recolor or delete.`;
+        : `${event.text}${event.description ? `. ${event.description}` : ''}. Click to edit. Drag a knob to stretch across days. Right-click to recolor or delete.`;
     return `
       <div
         class="${classes}"
         data-side-id="${escapeHtml(event.id)}"
+        data-all-day-date="${escapeHtml(date)}"
         style="--side-fill:${color};"
         title="${escapeHtml(title)}"
-      >${label}</div>
+      >${label}${knobs}</div>
     `;
   }).join('');
   return `<div class="gantt-all-day" data-all-day-slot="${escapeHtml(date)}">${chips}<div class="gantt-all-day-ghost" aria-hidden="true"></div></div>`;
@@ -9688,6 +9760,92 @@ function commitSideEventDrag(drag) {
   return true;
 }
 
+function applyAllDayDragDates(event, start, end) {
+  if (!event) return;
+  event.scheduledDate = start;
+  if (end && end > start) event.endDate = end;
+  else delete event.endDate;
+}
+
+function onAllDayPointerDown(e, target) {
+  const event = sideEventById(target?.dataset?.sideId);
+  if (!event || event.subscriptionId || !event.allDay) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const rect = target.getBoundingClientRect();
+  const date = target.dataset.allDayDate || event.scheduledDate;
+  const start = event.scheduledDate;
+  const end = allDayEventEndDate(event);
+  const edge = 10;
+  const joint = e.target.closest('.gantt-all-day-joint');
+  let mode = 'all-day-move';
+  if (joint?.dataset.allDayJoint === 'start' && date === start) mode = 'all-day-resize-start';
+  else if (joint?.dataset.allDayJoint === 'end' && date === end) mode = 'all-day-resize-end';
+  else if (e.clientY - rect.top <= edge && date === start) mode = 'all-day-resize-start';
+  else if (rect.bottom - e.clientY <= edge && date === end) mode = 'all-day-resize-end';
+  ganttDrag = {
+    free: true,
+    mode,
+    sideId: event.id,
+    sideEvent: event,
+    originStartDate: start,
+    originEndDate: end,
+    originPointerDate: date,
+    nextStartDate: start,
+    nextEndDate: end,
+    week: true,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    moved: false,
+  };
+  document.addEventListener('pointermove', onGanttPointerMove);
+  document.addEventListener('pointerup', onGanttPointerUp);
+}
+
+function onAllDayPointerMove(e) {
+  const drag = ganttDrag;
+  if (!drag) return;
+  if (!drag.moved && (Math.abs(e.clientX - drag.startX) > 4 || Math.abs(e.clientY - drag.startY) > 4)) {
+    drag.moved = true;
+  }
+  if (!drag.moved) return;
+  const row = weekRowAtClientY(e.clientY);
+  const date = row?.dataset.date;
+  if (!isDateKey(date)) return;
+  let start = drag.originStartDate;
+  let end = drag.originEndDate;
+  if (drag.mode === 'all-day-resize-start') {
+    start = date <= drag.originEndDate ? date : drag.originEndDate;
+    end = drag.originEndDate;
+  } else if (drag.mode === 'all-day-resize-end') {
+    start = drag.originStartDate;
+    end = date >= drag.originStartDate ? date : drag.originStartDate;
+  } else {
+    const delta = daysBetweenDateKeys(drag.originPointerDate, date);
+    start = addDateKeys(drag.originStartDate, delta);
+    end = addDateKeys(drag.originEndDate, delta);
+  }
+  if (start === drag.nextStartDate && end === drag.nextEndDate) return;
+  drag.nextStartDate = start;
+  drag.nextEndDate = end;
+  applyAllDayDragDates(drag.sideEvent, start, end);
+  renderWeekGanttChart();
+}
+
+function commitAllDayDrag(drag) {
+  const event = sideEventById(drag?.sideId);
+  if (!event || !drag.moved) {
+    if (event) applyAllDayDragDates(event, drag.originStartDate, drag.originEndDate);
+    return false;
+  }
+  const start = drag.nextStartDate || drag.originStartDate;
+  const end = drag.nextEndDate || drag.originEndDate;
+  const changed = start !== drag.originStartDate || end !== drag.originEndDate;
+  applyAllDayDragDates(event, start, end);
+  return changed;
+}
+
 function renderWeekGanttChart() {
   const jumpToWindow = ganttWeekJumpToWindow || ganttFocusToday;
   const scrollAnchor = jumpToWindow ? null : (ganttWeekScrollAnchor || captureGanttWeekScrollAnchor());
@@ -9717,16 +9875,23 @@ function renderWeekGanttChart() {
     const layout = layoutForEntries(weekEntriesOnDate(date), timeline);
     const label = formatWeekdayLabel(date);
     const todayClass = date === today ? ' gantt-week-row--today' : '';
-    const sprintBtn = sprintEnabled
+    const sprintBtn = sprintEnabled && date === today
       ? `<button type="button" class="gantt-week-play" data-week-sprint="${date}" aria-label="Start sprint for ${escapeHtml(label)}"><svg class="gantt-week-play-icon" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>`
       : '';
     const dayControl = `<button type="button" class="gantt-week-day" data-all-day-date="${date}" title="Add all day event">${escapeHtml(label)}</button>`;
+    const dayEstimateMs = weekDayScheduledMs(date);
+    const dayEstimate = dayEstimateMs
+      ? `<span class="gantt-week-day-estimate">${escapeHtml(formatLimitField(dayEstimateMs))}</span>`
+      : '';
     const draft = ganttCreateDraft?.date === date ? ganttCreateDraftMarkup(timeline.span, date) : '';
     const nowLine = date === today ? ganttNowLineMarkup(timeline) : '';
     return `
       <div class="gantt-week-row${todayClass}" data-date="${date}">
         <div class="gantt-week-label">
-          ${dayControl}
+          <div class="gantt-week-day-block">
+            ${dayControl}
+            ${dayEstimate}
+          </div>
           ${sprintBtn}
           ${allDayStripMarkup(date)}
         </div>
@@ -9956,9 +10121,13 @@ function readGanttWindowDraft() {
   };
 }
 
+function taskCountsTowardDayEstimate(task) {
+  return !!(task && task.limitMs > 0 && !task.excludeFromDayEstimate);
+}
+
 function weekDayScheduledMs(date) {
   return weekEntriesOnDate(date).reduce(
-    (sum, entry) => sum + (entry.task.limitMs > 0 ? entry.task.limitMs : 0),
+    (sum, entry) => sum + (taskCountsTowardDayEstimate(entry.task) ? entry.task.limitMs : 0),
     0,
   );
 }
@@ -10821,12 +10990,14 @@ function ganttSplitTargetAt(event, drag) {
   if (drag.split?.targetTask) {
     const active = ganttDragDayLayout(drag).find((entry) => entry.task === drag.split.targetTask) || null;
     if (active && !active.task?.completed && ganttPointerOverLayoutItem(event, active, drag)) {
-      return resolveGanttSplitInsert(
-        active,
-        insertDur,
-        drag.span,
-        ganttSplitDesiredInsertStart(event, drag, insertDur),
-      );
+      if (ganttPointerInLayoutMiddle(event, active, drag) || drag.splitSliding) {
+        return resolveGanttSplitInsert(
+          active,
+          insertDur,
+          drag.span,
+          ganttSplitDesiredInsertStart(event, drag, insertDur),
+        );
+      }
     }
   }
   const hit = document.elementFromPoint(event.clientX, event.clientY);
@@ -10961,11 +11132,13 @@ function applyGanttSplitHover(event, drag) {
     }
     drag.split = null;
     drag.splitSliding = false;
+    drag.insertThrough = false;
     return false;
   }
   const sliding = !!drag.split;
   drag.split = split;
   drag.splitSliding = sliding;
+  drag.insertThrough = false;
   drag.swapIndex = null;
   drag.placements = null;
   paintGanttSwapTarget(null);
@@ -11126,6 +11299,132 @@ function resolveGanttResizeStart(layout, taskIndex, desiredStart, span) {
   return placements;
 }
 
+function ganttTasksTouch(left, right) {
+  return !!left && !!right && Math.abs((left.offset + left.dur) - right.offset) < 0.5;
+}
+
+function ganttTaskTouchesNeighbor(layout, taskIndex) {
+  const ordered = (layout || []).slice().sort((a, b) => a.offset - b.offset || a.index - b.index);
+  const selfPos = ordered.findIndex((item) => item.index === taskIndex);
+  if (selfPos < 0) return false;
+  return ganttTasksTouch(ordered[selfPos - 1], ordered[selfPos])
+    || ganttTasksTouch(ordered[selfPos], ordered[selfPos + 1]);
+}
+
+function ganttPackedLayoutForStart(originChain, selfIdx, start, minDur, leftBound, rightBound, span) {
+  const items = originChain.map((item) => ({ index: item.index, start: item.start, dur: item.dur }));
+  const dur = items[selfIdx].dur;
+  if (start < 0 || start + dur > span) return null;
+  items[selfIdx].start = start;
+
+  if (selfIdx > 0) {
+    let nextStart = start;
+    for (let i = selfIdx - 1; i >= 0; i -= 1) {
+      let itemStart = originChain[i].start;
+      let itemDur = nextStart - itemStart;
+      if (itemDur < minDur) {
+        itemDur = minDur;
+        itemStart = nextStart - itemDur;
+      }
+      if (itemStart < leftBound || itemDur < 1) return null;
+      items[i].start = itemStart;
+      items[i].dur = itemDur;
+      nextStart = itemStart;
+    }
+  } else if (start < leftBound) {
+    return null;
+  }
+
+  if (selfIdx < items.length - 1) {
+    let prevEnd = start + dur;
+    for (let i = selfIdx + 1; i < items.length; i += 1) {
+      const originEnd = originChain[i].start + originChain[i].dur;
+      let itemStart = prevEnd;
+      let itemEnd = originEnd;
+      let itemDur = itemEnd - itemStart;
+      if (itemDur < minDur) {
+        itemDur = minDur;
+        itemEnd = itemStart + itemDur;
+      }
+      if (itemEnd > rightBound || itemEnd > span || itemDur < 1) return null;
+      items[i].start = itemStart;
+      items[i].dur = itemDur;
+      prevEnd = itemEnd;
+    }
+  } else if (start + dur > rightBound) {
+    return null;
+  }
+
+  return items;
+}
+
+function resolveGanttPackedMove(layout, taskIndex, desiredStart, span) {
+  if (!ganttTaskTouchesNeighbor(layout, taskIndex)) return null;
+  const snap = ganttSnapSize(span);
+  const minDur = snap;
+  const ordered = layout.slice().sort((a, b) => a.offset - b.offset || a.index - b.index);
+  const selfPos = ordered.findIndex((item) => item.index === taskIndex);
+  if (selfPos < 0) return null;
+  const self = ordered[selfPos];
+  const dur = Math.max(1, self.dur);
+  let left = selfPos;
+  while (left > 0 && ganttTasksTouch(ordered[left - 1], ordered[left])) left -= 1;
+  let right = selfPos;
+  while (right < ordered.length - 1 && ganttTasksTouch(ordered[right], ordered[right + 1])) right += 1;
+  const originChain = ordered.slice(left, right + 1).map((item) => ({
+    index: item.index,
+    start: item.offset,
+    dur: item.dur,
+  }));
+  const selfIdx = selfPos - left;
+  const leftBound = left > 0 ? ordered[left - 1].offset + ordered[left - 1].dur : 0;
+  const rightBound = right < ordered.length - 1 ? ordered[right + 1].offset : span;
+  let desired = Math.round(desiredStart / snap) * snap;
+  desired = Math.max(0, Math.min(desired, Math.max(0, span - dur)));
+  const originStart = self.offset;
+  const step = desired >= originStart ? -snap : snap;
+  for (let start = desired; start !== originStart + step; start += step) {
+    const packed = ganttPackedLayoutForStart(originChain, selfIdx, start, minDur, leftBound, rightBound, span);
+    if (!packed) continue;
+    const selfPlace = packed.find((item) => item.index === taskIndex);
+    return {
+      start: selfPlace.start,
+      dur: selfPlace.dur,
+      placements: packed.map((item) => ({ index: item.index, start: item.start, dur: item.dur })),
+    };
+  }
+  return {
+    start: originStart,
+    dur,
+    placements: originChain.map((item) => ({ index: item.index, start: item.start, dur: item.dur })),
+  };
+}
+
+function ganttPackedMoveActive(event, drag) {
+  return !!(
+    drag
+    && !drag.duplicate
+    && drag.mode === 'move'
+    && ganttInsertThroughHeld(event)
+    && ganttTaskTouchesNeighbor(drag.layout, drag.taskIndex)
+    && (!drag.week || drag.date === drag.originDate)
+  );
+}
+
+function applyGanttPackedMove(event, drag, desiredStart) {
+  drag.split = null;
+  drag.splitSliding = false;
+  drag.insertThrough = false;
+  clearGanttSplitPreview();
+  drag.swapIndex = null;
+  paintGanttSwapTarget(null);
+  const packed = resolveGanttPackedMove(drag.layout, drag.taskIndex, desiredStart, drag.span);
+  if (!packed) return false;
+  drag.placements = packed.placements;
+  drag.next = { start: packed.start, dur: packed.dur };
+  return true;
+}
+
 function resolveGanttMoveIntoNext(layout, taskIndex, desiredStart, span) {
   const ordered = layout.slice().sort((a, b) => a.offset - b.offset || a.index - b.index);
   const selfPos = ordered.findIndex((item) => item.index === taskIndex);
@@ -11186,7 +11485,7 @@ function onFreeGanttPointerMove(e) {
             || { start: Math.max(0, Math.min(desired, Math.max(0, drag.span - snap))), dur: Math.min(dur, drag.span) };
         }
       }
-      if (applyGanttSplitHover(e, drag)) {
+      if (!ganttPackedMoveActive(e, drag) && applyGanttSplitHover(e, drag)) {
         if (drag.duplicate) paintGanttDuplicateDrag();
         else paintWeekMoveGhost();
         ganttChart?.querySelectorAll('.gantt-move-ghost').forEach((ghost) => {
@@ -11203,6 +11502,10 @@ function onFreeGanttPointerMove(e) {
   const dxMin = ((e.clientX - drag.startX) / drag.trackWidth) * drag.span;
   const snap = ganttSnapSize(drag.span);
   if (drag.mode === 'move') {
+    if (ganttPackedMoveActive(e, drag) && applyGanttPackedMove(e, drag, drag.originStart + dxMin)) {
+      paintFreeGanttDrag();
+      return;
+    }
     if (applyGanttSplitHover(e, drag)) {
       if (drag.duplicate) {
         paintGanttDuplicateDrag();
@@ -11288,6 +11591,10 @@ function onGanttPointerMove(e) {
   }
   if (typeof ganttDrag.mode === 'string' && ganttDrag.mode.startsWith('side-')) {
     onSideEventPointerMove(e);
+    return;
+  }
+  if (typeof ganttDrag.mode === 'string' && ganttDrag.mode.startsWith('all-day-')) {
+    onAllDayPointerMove(e);
     return;
   }
   if (ganttDrag.free) {
@@ -11532,6 +11839,18 @@ function onGanttPointerUp(e) {
   }
   if (typeof drag.mode === 'string' && drag.mode.startsWith('side-')) {
     finishGanttEdit(commitSideEventDrag(drag));
+    return;
+  }
+  if (typeof drag.mode === 'string' && drag.mode.startsWith('all-day-')) {
+    if (!drag.moved) {
+      const event = sideEventById(drag.sideId);
+      finishGanttEdit(false);
+      if (event && !event.subscriptionId) {
+        openAllDayEventModal({ date: event.scheduledDate, eventId: event.id });
+      }
+      return;
+    }
+    finishGanttEdit(commitAllDayDrag(drag));
     return;
   }
   if (ganttSegmentClickReleased(drag, e)) {
@@ -12340,9 +12659,7 @@ function onGanttPointerDown(e) {
   if (allDayHit) {
     const allDayEvent = sideEventById(allDayHit.dataset.sideId);
     if (allDayEvent && !allDayEvent.subscriptionId) {
-      e.preventDefault();
-      e.stopPropagation();
-      openAllDayEventModal({ date: allDayEvent.scheduledDate, eventId: allDayEvent.id });
+      onAllDayPointerDown(e, allDayHit);
       return;
     }
     e.preventDefault();
@@ -12796,6 +13113,10 @@ function nearestGapPlacement(desired, dur, intervals, span) {
 
 function ganttOptionHeld(event) {
   return !!(event?.altKey || event?.getModifierState?.('Alt'));
+}
+
+function ganttInsertThroughHeld(event) {
+  return !!(event?.metaKey || event?.ctrlKey || event?.getModifierState?.('Meta') || event?.getModifierState?.('Control'));
 }
 
 function paintWeekMoveGhost() {
@@ -13633,14 +13954,33 @@ function restoreTodayScheduleAfterQuickStart() {
   return parked || synced;
 }
 
+function closeQueueDayAtRollover() {
+  const hadProgress = hasArchivableProgress() || getCompletedCount() > 0;
+  if (hadProgress) archiveCurrentSession('completed');
+  retainCompletedSchedule(state.sessionTasks.filter((task) => task.completed), true);
+  state.sessionTasks.forEach((task) => {
+    if (!task || task.completed || task.freeTime) return;
+    parkQueueTask(task);
+  });
+  const changed = hadProgress || state.sessionTasks.length > 0;
+  state.sessionTasks = [];
+  resetSessionProgressState();
+  resetTaskTimerState();
+  if (state.mode === 'done') showView('edit');
+  return changed;
+}
+
 function checkTodayScheduleRollover() {
   const today = todayDateKey();
   if (lastTodayScheduleSyncDate === today) return;
-  if (state.mode !== 'edit') return;
+  if (state.mode === 'focus') return;
+  const closed = closeQueueDayAtRollover();
   const restored = restoreTodayScheduleAfterQuickStart();
   const synced = restored || syncTodayScheduleIntoQueue();
-  if (!synced) {
-    lastTodayScheduleSyncDate = today;
+  lastTodayScheduleSyncDate = today;
+  state.lastQueueDayKey = today;
+  if (!closed && !synced) {
+    persist({ skipUndoCheckpoint: true });
     return;
   }
   persist({ skipUndoCheckpoint: true });
@@ -13649,11 +13989,13 @@ function checkTodayScheduleRollover() {
 
 function startTodayScheduleSyncWatch() {
   if (todayScheduleSyncTimer) return;
-  lastTodayScheduleSyncDate = todayDateKey();
+  lastTodayScheduleSyncDate = isDateKey(state.lastQueueDayKey) ? state.lastQueueDayKey : todayDateKey();
+  if (!state.lastQueueDayKey) state.lastQueueDayKey = lastTodayScheduleSyncDate;
   todayScheduleSyncTimer = setInterval(checkTodayScheduleRollover, 30000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) checkTodayScheduleRollover();
   });
+  checkTodayScheduleRollover();
 }
 
 function schedulableWeekEntries(date) {
@@ -14601,6 +14943,26 @@ function findTaskDetailLocation(pending) {
   return null;
 }
 
+function taskDetailDayTotalIncluded() {
+  return !taskDetailExcludeEstimate?.checked;
+}
+
+function setTaskDetailDayTotalIncluded(included) {
+  if (!taskDetailExcludeEstimate) return;
+  taskDetailExcludeEstimate.checked = included === false;
+  syncTaskDetailEstimateDisabled();
+}
+
+function syncTaskDetailEstimateDisabled() {
+  if (!taskDetailLimitInput) return;
+  const disabled = !!taskDetailExcludeEstimate?.checked;
+  if (disabled) {
+    const target = getTaskDetailTarget();
+    if (target) taskDetailLimitInput.value = formatLimitField(target.task.limitMs);
+  }
+  taskDetailLimitInput.disabled = disabled;
+}
+
 function fillTaskDetailModal(listId, taskIndex, { focus = false } = {}) {
   const task = getTasksForList(listId)?.[taskIndex];
   if (!task) return false;
@@ -14608,6 +14970,7 @@ function fillTaskDetailModal(listId, taskIndex, { focus = false } = {}) {
   taskDetailSessionBadge.textContent = getTaskDetailSessionLabel(listId, task);
   taskDetailNameInput.value = task.text;
   taskDetailLimitInput.value = formatLimitField(task.limitMs);
+  setTaskDetailDayTotalIncluded(!task.excludeFromDayEstimate);
   taskDetailNotesInput.value = task.notes || '';
   renderTaskDetailBillable(listId, task);
   renderTaskDetailSubtasks(task);
@@ -14902,6 +15265,7 @@ function buildPersistPayload() {
     isRunning: state.isRunning,
     limitExpired: state.limitExpired,
     mode: state.mode,
+    lastQueueDayKey: state.lastQueueDayKey || lastTodayScheduleSyncDate || todayDateKey(),
     designSprintMode: !!state.designSprintMode,
     designSprintEnabled: !!state.designSprintEnabled,
     designSprintFullscreen: !!state.designSprintFullscreen,
@@ -15648,7 +16012,19 @@ function formatTaskDetailSelectLabel(text) {
   return (text || '').toUpperCase();
 }
 
-function getTaskDetailMoveOptions(currentListId) {
+function taskDetailMoveSearchEl() {
+  return document.getElementById('task-detail-move-search');
+}
+
+function taskDetailMoveListEl() {
+  return document.getElementById('task-detail-move-list');
+}
+
+function taskDetailMoveSearchQuery() {
+  return (taskDetailMoveSearchEl()?.value || '').trim().toLowerCase();
+}
+
+function taskDetailMoveOptionsForList(currentListId) {
   const options = state.plannedSessions.filter((session) => (
     !isSessionSavedForLater(session) || listIdForSession(session.id) === currentListId
   )).map((session) => ({
@@ -15656,7 +16032,31 @@ function getTaskDetailMoveOptions(currentListId) {
     label: formatTaskDetailSelectLabel(session.name),
   }));
   options.push({ value: 'session', label: 'QUEUE' });
+  return options;
+}
+
+function getTaskDetailMoveOptions(currentListId) {
   taskDetailMoveListId = currentListId;
+  return taskDetailMoveOptionsForList(currentListId);
+}
+
+function filteredTaskDetailMoveOptions(currentListId) {
+  const query = taskDetailMoveSearchQuery();
+  const options = taskDetailMoveOptionsForList(currentListId);
+  if (!query) return options;
+  return options.filter((option) => String(option.label || '').toLowerCase().includes(query));
+}
+
+function renderTaskDetailMoveMenuOptions() {
+  const list = taskDetailMoveListEl();
+  if (!list || !pendingTaskDetail) return [];
+  const options = filteredTaskDetailMoveOptions(pendingTaskDetail.listId);
+  if (!options.length) {
+    list.innerHTML = `<div class="task-detail-select-empty">${taskDetailMoveSearchQuery() ? 'No matching sessions' : 'No sessions'}</div>`;
+    taskDetailMoveHighlightValue = '';
+    return [];
+  }
+  renderTaskDetailSelectMenu(list, options, taskDetailMoveListId);
   return options;
 }
 
@@ -15813,6 +16213,8 @@ function closeTaskDetailMoveMenu() {
   taskDetailMoveTrigger.setAttribute('aria-expanded', 'false');
   taskDetailMoveMenuOpen = false;
   taskDetailMoveHighlightValue = '';
+  const search = taskDetailMoveSearchEl();
+  if (search) search.value = '';
   resetTaskDetailSelectMenuStyles(taskDetailMoveMenu);
   document.removeEventListener('click', handleTaskDetailMoveOutsideClick, true);
 }
@@ -15821,8 +16223,10 @@ function openTaskDetailMoveMenu() {
   if (!taskDetailMoveMenu || !taskDetailMoveTrigger || !pendingTaskDetail) return;
   closeTaskDetailTemplateMenu();
   closeTaskDetailOverflowMenu();
-  const options = getTaskDetailMoveOptions(pendingTaskDetail.listId);
-  renderTaskDetailSelectMenu(taskDetailMoveMenu, options, taskDetailMoveListId);
+  getTaskDetailMoveOptions(pendingTaskDetail.listId);
+  const search = taskDetailMoveSearchEl();
+  if (search) search.value = '';
+  const options = renderTaskDetailMoveMenuOptions();
   taskDetailMoveMenu.classList.remove('hidden');
   positionTaskDetailSelectMenu(taskDetailMoveTrigger, taskDetailMoveMenu);
   taskDetailMoveTrigger.setAttribute('aria-expanded', 'true');
@@ -15831,7 +16235,16 @@ function openTaskDetailMoveMenu() {
   setTaskDetailMoveHighlight(values.includes(taskDetailMoveListId) ? taskDetailMoveListId : values[0]);
   requestAnimationFrame(() => {
     document.addEventListener('click', handleTaskDetailMoveOutsideClick, true);
+    search?.focus();
   });
+}
+
+function handleTaskDetailMoveSearchInput() {
+  if (!taskDetailMoveMenuOpen) return;
+  const options = renderTaskDetailMoveMenuOptions();
+  const values = options.map((option) => option.value);
+  setTaskDetailMoveHighlight(values.includes(taskDetailMoveHighlightValue) ? taskDetailMoveHighlightValue : values[0]);
+  positionTaskDetailSelectMenu(taskDetailMoveTrigger, taskDetailMoveMenu);
 }
 
 function handleTaskDetailMoveOutsideClick(event) {
@@ -16135,9 +16548,12 @@ function applyTaskDetailModalChanges({ persistChanges = true } = {}) {
   const title = taskDetailNameInput.value.trim();
   if (!title) return;
 
-  const parsed = parseTaskInput(title, taskDetailLimitInput.value.trim());
+  const estimateLocked = !taskDetailDayTotalIncluded();
+  const parsed = parseTaskInput(title, estimateLocked ? formatLimitField(task.limitMs) : taskDetailLimitInput.value.trim());
   task.text = parsed.text;
-  applyTaskEstimate(task, parsed.limitMs, sessionForTaskPlacement(listId, task));
+  if (!estimateLocked) applyTaskEstimate(task, parsed.limitMs, sessionForTaskPlacement(listId, task));
+  if (taskDetailDayTotalIncluded()) delete task.excludeFromDayEstimate;
+  else task.excludeFromDayEstimate = true;
   task.notes = taskDetailNotesInput.value;
   if (!task.notes) delete task.notes;
   pruneTaskSubtasks(task);
@@ -18206,6 +18622,7 @@ function toSessionTaskFromBraindump(task, sourceMeta = null) {
     hourlyRate: task.hourlyRate,
     billableRoundMinutes: task.billableRoundMinutes,
     billableRoundScope: task.billableRoundScope,
+    excludeFromDayEstimate: !!task.excludeFromDayEstimate,
   };
   if (task.historyRecorded) payload.historyRecorded = true;
   if (task.billableDurationMs != null) payload.billableDurationMs = task.billableDurationMs;
@@ -18233,6 +18650,7 @@ function toBraindumpTaskFromSession(task) {
     hourlyRate: task.hourlyRate,
     billableRoundMinutes: task.billableRoundMinutes,
     billableRoundScope: task.billableRoundScope,
+    excludeFromDayEstimate: !!task.excludeFromDayEstimate,
   };
   if (task.completed) {
     payload.completed = true;
@@ -22639,6 +23057,7 @@ function showAppAlert(message, { title = 'Notice' } = {}) {
     appAlertTitle.textContent = title;
     appAlertMessage.textContent = message;
     appAlertResolve = resolve;
+    liftSchedulerModal(appAlertModal);
     appAlertModal.classList.remove('hidden');
     requestAnimationFrame(() => appAlertOkBtn.focus());
   });
@@ -23028,14 +23447,27 @@ function templateEditorSubtaskHtml(subtask = {}) {
   `;
 }
 
-function templateEditorSessionOptionsMarkup(selectedId) {
-  const selected = typeof selectedId === 'string' ? selectedId : '';
-  const options = [`<option value="">None</option>`];
-  (state.plannedSessions || []).forEach((session) => {
-    const isSelected = session.id === selected ? ' selected' : '';
-    options.push(`<option value="${escapeHtml(session.id)}"${isSelected}>${escapeHtml(session.name)}</option>`);
-  });
-  return options.join('');
+function templateEditorSessionLabel(sessionId) {
+  if (!sessionId) return 'None';
+  const session = getPlannedSession(sessionId);
+  return session?.name || 'None';
+}
+
+function templateEditorSessionTriggerHtml(selectedId) {
+  const sessionId = typeof selectedId === 'string' ? selectedId : '';
+  return `
+    <button
+      type="button"
+      class="task-detail-select-trigger template-editor-session"
+      data-session-id="${escapeHtml(sessionId)}"
+      aria-haspopup="listbox"
+      aria-expanded="false"
+      aria-label="Default session"
+    >
+      <span class="task-detail-select-trigger-label">${escapeHtml(templateEditorSessionLabel(sessionId))}</span>
+      <span class="task-detail-select-trigger-chevron" aria-hidden="true">▾</span>
+    </button>
+  `;
 }
 
 function templateEditorTaskBlockHtml(task, index) {
@@ -23046,7 +23478,7 @@ function templateEditorTaskBlockHtml(task, index) {
         ${getTemplateEditorDragHandleHtml()}
         <input class="template-editor-input template-editor-task-text" type="text" value="${escapeHtml(task?.text || '')}" placeholder="Task" autocomplete="off" />
         <input class="template-editor-input template-editor-limit template-editor-task-limit" type="text" value="${escapeHtml(formatLimitField(task?.limitMs))}" placeholder="20m" autocomplete="off" />
-        <select class="template-editor-input template-editor-session" aria-label="Default session">${templateEditorSessionOptionsMarkup(task?.defaultSessionId)}</select>
+        ${templateEditorSessionTriggerHtml(task?.defaultSessionId)}
         <button type="button" class="template-row-btn template-row-btn--danger" data-remove-task-row="${index}" aria-label="Remove task">×</button>
       </div>
       <div class="template-editor-subtasks">
@@ -23292,8 +23724,66 @@ function bindListTemplateEditorReorder() {
   });
 }
 
+let templateEditorSessionMenuTrigger = null;
+
+function templateEditorSessionMenuEl() {
+  return document.getElementById('template-editor-session-menu');
+}
+
+function closeTemplateEditorSessionMenu() {
+  const menu = templateEditorSessionMenuEl();
+  if (templateEditorSessionMenuTrigger) {
+    templateEditorSessionMenuTrigger.setAttribute('aria-expanded', 'false');
+  }
+  templateEditorSessionMenuTrigger = null;
+  menu?.classList.add('hidden');
+  resetTaskDetailSelectMenuStyles(menu);
+  document.removeEventListener('click', handleTemplateEditorSessionOutsideClick, true);
+}
+
+function handleTemplateEditorSessionOutsideClick(event) {
+  if (templateEditorSessionMenuTrigger?.contains(event.target)) return;
+  if (templateEditorSessionMenuEl()?.contains(event.target)) return;
+  closeTemplateEditorSessionMenu();
+}
+
+function openTemplateEditorSessionMenu(trigger) {
+  const menu = templateEditorSessionMenuEl();
+  if (!menu || !trigger) return;
+  if (templateEditorSessionMenuTrigger === trigger && !menu.classList.contains('hidden')) {
+    closeTemplateEditorSessionMenu();
+    return;
+  }
+  closeTemplateEditorSessionMenu();
+  const selected = trigger.dataset.sessionId || '';
+  const options = [{ value: '', label: 'NONE' }].concat(
+    (state.plannedSessions || []).map((session) => ({
+      value: session.id,
+      label: formatTaskDetailSelectLabel(session.name),
+    })),
+  );
+  renderTaskDetailSelectMenu(menu, options, selected);
+  menu.classList.remove('hidden');
+  positionTaskDetailSelectMenu(trigger, menu);
+  trigger.setAttribute('aria-expanded', 'true');
+  templateEditorSessionMenuTrigger = trigger;
+  requestAnimationFrame(() => {
+    document.addEventListener('click', handleTemplateEditorSessionOutsideClick, true);
+  });
+}
+
+function chooseTemplateEditorSession(sessionId) {
+  const trigger = templateEditorSessionMenuTrigger;
+  if (!trigger) return;
+  trigger.dataset.sessionId = sessionId || '';
+  const label = trigger.querySelector('.task-detail-select-trigger-label');
+  if (label) label.textContent = templateEditorSessionLabel(sessionId);
+  closeTemplateEditorSessionMenu();
+}
+
 function renderTemplatesModal() {
   if (!templatesModalBody) return;
+  closeTemplateEditorSessionMenu();
 
   const editorHtml = renderTemplateEditor();
 
@@ -23335,6 +23825,7 @@ function openTemplatesModal() {
 }
 
 function closeTemplatesModal() {
+  closeTemplateEditorSessionMenu();
   templatesModal.classList.add('hidden');
   templateEditorState = null;
 }
@@ -23728,7 +24219,7 @@ function collectListEditorTasks() {
       };
     }).filter(Boolean);
     const task = { text: parsed.text, limitMs: parsed.limitMs };
-    const defaultSessionId = row.querySelector('.template-editor-session')?.value || '';
+    const defaultSessionId = row.querySelector('.template-editor-session')?.dataset.sessionId || '';
     if (defaultSessionId) task.defaultSessionId = defaultSessionId;
     if (subtasks.length) task.subtasks = subtasks;
     return task;
@@ -23736,6 +24227,13 @@ function collectListEditorTasks() {
 }
 
 function handleTemplatesModalClick(event) {
+  const sessionTrigger = event.target.closest('.template-editor-session');
+  if (sessionTrigger) {
+    event.preventDefault();
+    event.stopPropagation();
+    openTemplateEditorSessionMenu(sessionTrigger);
+    return;
+  }
   const target = event.target.closest('[data-new-list-template], [data-edit-list-template], [data-delete-list-template], [data-template-editor-cancel], [data-template-editor-save-list], [data-add-task-row], [data-remove-task-row], [data-add-subtask], [data-remove-subtask]');
   if (!target) return;
 
@@ -23959,6 +24457,7 @@ function applySavedData(saved, { mergeLabsFromLocal = true } = {}) {
   renderWeekSettings();
   state.recentGanttColors = normalizeRecentGanttColors(saved.recentGanttColors);
   state.sideEvents = normalizeSideEvents(saved.sideEvents);
+  state.lastQueueDayKey = isDateKey(saved.lastQueueDayKey) ? saved.lastQueueDayKey : null;
   state.scheduleApiUrl = typeof saved.scheduleApiUrl === 'string' ? saved.scheduleApiUrl.trim() : '';
   state.scheduleApiUnlocked = !!saved.scheduleApiUnlocked;
   if (saved.onboardingCompleted === true) {
@@ -24415,7 +24914,8 @@ function renderFocusView() {
 
   if (!current) {
     stopTimer();
-    showDoneView({ playSound: true });
+    saveCurrentTaskProgress();
+    backToEdit();
     return;
   }
 
@@ -25524,6 +26024,7 @@ function backToEdit() {
   showView('edit');
   renderEditView();
   if (removedFreeTime || restoredSchedule) persist({ skipUndoCheckpoint: true });
+  checkTodayScheduleRollover();
   focusSessionAddInput();
 }
 
@@ -25863,6 +26364,12 @@ historyList.addEventListener('blur', handleHistoryDurationInput, true);
 historyList.addEventListener('keydown', handleHistoryDurationInput, true);
 templatesCloseBtn.addEventListener('click', closeTemplatesModal);
 templatesModalBody.addEventListener('click', handleTemplatesModalClick);
+templateEditorSessionMenuEl()?.addEventListener('click', (event) => {
+  const option = event.target.closest('.task-detail-select-option');
+  if (!option) return;
+  event.stopPropagation();
+  chooseTemplateEditorSession(option.getAttribute('data-value') || '');
+});
 templatesModal.addEventListener('click', (e) => {
   if (e.target === templatesModal) closeTemplatesModal();
 });
@@ -26139,6 +26646,13 @@ taskDetailMenuBtn.addEventListener('click', handleTaskDetailMenuBtnClick);
 taskDetailOverflowMenu.addEventListener('click', (e) => e.stopPropagation());
 taskDetailMoveTrigger.addEventListener('click', handleTaskDetailMoveTriggerClick);
 taskDetailMoveMenu.addEventListener('click', handleTaskDetailMoveOptionClick);
+taskDetailMoveSearchEl()?.addEventListener('input', handleTaskDetailMoveSearchInput);
+taskDetailMoveSearchEl()?.addEventListener('mousedown', (event) => {
+  event.stopPropagation();
+});
+taskDetailMoveSearchEl()?.addEventListener('click', (event) => {
+  event.stopPropagation();
+});
 taskDetailMoveMenu.addEventListener('mouseover', (event) => {
   const option = event.target.closest('.task-detail-select-option');
   if (!option || !taskDetailMoveMenuOpen) return;
@@ -26146,6 +26660,12 @@ taskDetailMoveMenu.addEventListener('mouseover', (event) => {
 });
 taskDetailTemplateTrigger.addEventListener('click', handleTaskDetailTemplateTriggerClick);
 taskDetailTemplateMenu.addEventListener('click', handleTaskDetailTemplateOptionClick);
+taskDetailExcludeInfo?.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  showAppAlert('When Disable is on, this task is left out of the day’s estimated time.', { title: 'Disable' });
+});
+taskDetailExcludeEstimate?.addEventListener('change', syncTaskDetailEstimateDisabled);
 wireTaskDetailTextInput(taskDetailNameInput);
 wireTaskDetailTextInput(taskDetailLimitInput);
 wireTaskDetailTextInput(taskDetailBillableRateInput);
@@ -26503,6 +27023,34 @@ document.addEventListener('click', (e) => {
   }
 });
 
+function closeTopmostOpenModal() {
+  const open = [...document.querySelectorAll('.clear-session-modal:not(.hidden)')]
+    .filter((modal) => modal.id !== 'license-modal' || isAppLicensed())
+    .filter((modal) => modal.id !== 'onboarding-modal' || onboardingCanDismiss());
+  if (!open.length) return false;
+  open.sort((a, b) => {
+    const za = Number.parseFloat(getComputedStyle(a).zIndex) || 0;
+    const zb = Number.parseFloat(getComputedStyle(b).zIndex) || 0;
+    if (za !== zb) return zb - za;
+    return 0;
+  });
+  const modal = open[0];
+  if (modal.id === 'license-modal') {
+    closeLicenseModal();
+    return true;
+  }
+  if (modal.id === 'onboarding-modal') {
+    closeOnboarding();
+    return true;
+  }
+  const dismiss = modal.querySelector(
+    '.clear-session-modal-btn--cancel, [id$="-close-btn"], [id$="-cancel-btn"], [id$="-cancel"], [id$="-ok-btn"]',
+  );
+  if (dismiss) dismiss.click();
+  else modal.classList.add('hidden');
+  return modal.classList.contains('hidden') || !!dismiss;
+}
+
 document.addEventListener('keydown', (e) => {
   if (sideEventHelpModal && !sideEventHelpModal.classList.contains('hidden')) {
     if (e.key === 'Escape' || e.key === 'Enter') {
@@ -26540,6 +27088,7 @@ document.addEventListener('keydown', (e) => {
     }
     if (isEarlyFinishModalOpen()) {
       e.preventDefault();
+      closeEarlyFinishModal();
       return;
     }
     if (isOnboardingOpen()) {
@@ -26684,6 +27233,11 @@ document.addEventListener('keydown', (e) => {
       closeSessionWindowModal();
       return;
     }
+    if (ganttWeekSprintModal && !ganttWeekSprintModal.classList.contains('hidden')) {
+      e.preventDefault();
+      closeWeekSprintModal();
+      return;
+    }
     if (ganttWindowModal && !ganttWindowModal.classList.contains('hidden')) {
       e.preventDefault();
       closeGanttWindowModal({ restoreFocus: true });
@@ -26725,8 +27279,17 @@ document.addEventListener('keydown', (e) => {
       handleWhatsNewEscape();
       return;
     }
+    if (licenseModal && !licenseModal.classList.contains('hidden') && isAppLicensed()) {
+      closeLicenseModal();
+      return;
+    }
     if (!clearSessionModal.classList.contains('hidden')) {
       closeClearSessionModal();
+      return;
+    }
+    if (closeTopmostOpenModal()) {
+      e.preventDefault();
+      return;
     }
   }
 

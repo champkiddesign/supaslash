@@ -3,7 +3,9 @@ const fs = require('fs');
 
 const BACKUP_COUNT = 5;
 const DOCUMENTS_BACKUP_DEBOUNCE_MS = 60000;
+const DOCUMENTS_BACKUP_RETENTION_MONTHS = 2;
 const DATA_FILENAME = 'supaslash-data.json';
+const DOCUMENTS_BACKUP_NAME_RE = /^supaslash-data-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?:-(\d+))?\.json$/;
 const PROGRESS_FILENAME = 'supaslash-progress.json';
 const LOGO_FILENAME = 'supaslash-invoice-logo.txt';
 const PROGRESS_KEYS = [
@@ -74,6 +76,61 @@ function isInvoiceLogo(value) {
   return typeof value === 'string' && value.startsWith('data:image/');
 }
 
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatDocumentsBackupStamp(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
+}
+
+function documentsBackupFileName(date, collisionIndex = 1) {
+  const stamp = formatDocumentsBackupStamp(date);
+  if (collisionIndex > 1) return `supaslash-data-${stamp}-${collisionIndex}.json`;
+  return `supaslash-data-${stamp}.json`;
+}
+
+function parseDocumentsBackupName(fileName) {
+  const match = DOCUMENTS_BACKUP_NAME_RE.exec(fileName);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hours = Number(match[4]);
+  const minutes = Number(match[5]);
+  const seconds = Number(match[6]);
+  const collision = match[7] ? Number(match[7]) : 1;
+  const date = new Date(year, month - 1, day, hours, minutes, seconds);
+
+  if (
+    date.getFullYear() !== year
+    || date.getMonth() !== month - 1
+    || date.getDate() !== day
+    || date.getHours() !== hours
+    || date.getMinutes() !== minutes
+    || date.getSeconds() !== seconds
+    || (match[7] && collision < 2)
+  ) {
+    return null;
+  }
+
+  return { date, collision, fileName };
+}
+
+function getDocumentsBackupRetentionCutoff(now = new Date()) {
+  const cutoff = new Date(now.getTime());
+  cutoff.setMonth(cutoff.getMonth() - DOCUMENTS_BACKUP_RETENTION_MONTHS);
+  return cutoff;
+}
+
+function getDocumentsBackupWeekKey(date) {
+  const day = date.getDay();
+  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate() + mondayOffset);
+  return `${monday.getFullYear()}-${pad2(monday.getMonth() + 1)}-${pad2(monday.getDate())}`;
+}
+
 function createDataStore(app, hooks = {}) {
   const onFullSave = typeof hooks.onFullSave === 'function' ? hooks.onFullSave : null;
   let lastDocumentsBackupAt = null;
@@ -99,6 +156,84 @@ function createDataStore(app, hooks = {}) {
 
   function getDocumentsDataPath() {
     return path.join(getDocumentsDir(), DATA_FILENAME);
+  }
+
+  function listDocumentsBackupFiles() {
+    const documentsDir = getDocumentsDir();
+    if (!fs.existsSync(documentsDir)) return [];
+
+    return fs.readdirSync(documentsDir)
+      .map((fileName) => {
+        const parsed = parseDocumentsBackupName(fileName);
+        if (!parsed) return null;
+        return {
+          ...parsed,
+          path: path.join(documentsDir, fileName),
+        };
+      })
+      .filter(Boolean)
+      .sort((left, right) => {
+        const timeDiff = right.date.getTime() - left.date.getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return right.collision - left.collision;
+      });
+  }
+
+  function getNewestDocumentsBackup() {
+    for (const backup of listDocumentsBackupFiles()) {
+      if (readDataFile(backup.path)) return backup;
+    }
+    return null;
+  }
+
+  function getNewestDocumentsBackupPath() {
+    const newest = getNewestDocumentsBackup();
+    if (newest) return newest.path;
+    if (fs.existsSync(getDocumentsDataPath())) return getDocumentsDataPath();
+    return null;
+  }
+
+  function nextDocumentsBackupPath(now = new Date()) {
+    const documentsDir = getDocumentsDir();
+    let collisionIndex = 1;
+    let filePath = path.join(documentsDir, documentsBackupFileName(now, collisionIndex));
+    while (fs.existsSync(filePath)) {
+      collisionIndex += 1;
+      filePath = path.join(documentsDir, documentsBackupFileName(now, collisionIndex));
+    }
+    return filePath;
+  }
+
+  function pruneDocumentsBackups(now = new Date()) {
+    const cutoff = getDocumentsBackupRetentionCutoff(now);
+    const weeklyKeep = new Set();
+
+    for (const backup of listDocumentsBackupFiles()) {
+      if (backup.date >= cutoff) continue;
+
+      const weekKey = getDocumentsBackupWeekKey(backup.date);
+      if (!weeklyKeep.has(weekKey)) {
+        weeklyKeep.add(weekKey);
+        continue;
+      }
+
+      try {
+        fs.unlinkSync(backup.path);
+      } catch (err) {
+        console.error('Failed to prune Documents backup:', backup.path, err);
+      }
+    }
+  }
+
+  async function documentsBackupMatchesContent(content) {
+    const newestPath = getNewestDocumentsBackupPath();
+    if (!newestPath) return false;
+    try {
+      const existing = await fs.promises.readFile(newestPath, 'utf8');
+      return existing === content;
+    } catch {
+      return false;
+    }
   }
 
   function getLogoPath() {
@@ -311,6 +446,10 @@ function createDataStore(app, hooks = {}) {
         source: `backup.${index + 1}`,
         path: getBackupPath(index + 1),
       })),
+      ...listDocumentsBackupFiles().map((backup, index) => ({
+        source: `documents.${index + 1}`,
+        path: backup.path,
+      })),
       { source: 'documents', path: getDocumentsDataPath() },
     ];
 
@@ -383,9 +522,23 @@ function createDataStore(app, hooks = {}) {
     return attachInvoiceLogo(applyProgressFile(loadDataWithFallback().data));
   }
 
-  async function writeDocumentsBackup(content) {
-    const documentsPath = getDocumentsDataPath();
+  async function writeDocumentsBackup(content, options = {}) {
+    if (options.skipIfUnchanged && await documentsBackupMatchesContent(content)) {
+      pendingDocumentsContent = null;
+      const newestPath = getNewestDocumentsBackupPath();
+      if (newestPath) {
+        try {
+          lastDocumentsBackupAt = fs.statSync(newestPath).mtimeMs;
+        } catch {
+          lastDocumentsBackupAt = lastDocumentsBackupAt || Date.now();
+        }
+      }
+      return lastDocumentsBackupAt;
+    }
+
+    const documentsPath = nextDocumentsBackupPath();
     await atomicWrite(documentsPath, content);
+    pruneDocumentsBackups();
     lastDocumentsBackupAt = Date.now();
     pendingDocumentsContent = null;
     return lastDocumentsBackupAt;
@@ -396,7 +549,7 @@ function createDataStore(app, hooks = {}) {
     if (documentsBackupTimer) clearTimeout(documentsBackupTimer);
     documentsBackupTimer = setTimeout(() => {
       documentsBackupTimer = null;
-      writeDocumentsBackup(pendingDocumentsContent).catch((err) => {
+      writeDocumentsBackup(pendingDocumentsContent, { skipIfUnchanged: true }).catch((err) => {
         console.error('Failed to write Documents backup:', err);
       });
     }, DOCUMENTS_BACKUP_DEBOUNCE_MS);
@@ -419,7 +572,7 @@ function createDataStore(app, hooks = {}) {
     if (!content) return lastDocumentsBackupAt;
 
     try {
-      return await writeDocumentsBackup(content);
+      return await writeDocumentsBackup(content, { skipIfUnchanged: true });
     } catch (err) {
       console.error('Failed to flush Documents backup:', err);
       return lastDocumentsBackupAt;
@@ -471,6 +624,11 @@ function createDataStore(app, hooks = {}) {
   }
 
   async function backupDocumentsNow() {
+    if (documentsBackupTimer) {
+      clearTimeout(documentsBackupTimer);
+      documentsBackupTimer = null;
+    }
+
     const primaryPath = getPrimaryPath();
     if (!fs.existsSync(primaryPath)) {
       return lastDocumentsBackupAt;
@@ -484,8 +642,8 @@ function createDataStore(app, hooks = {}) {
 
   function getDocumentsBackupTimestamp() {
     if (lastDocumentsBackupAt) return lastDocumentsBackupAt;
-    const documentsPath = getDocumentsDataPath();
-    if (!fs.existsSync(documentsPath)) return null;
+    const documentsPath = getNewestDocumentsBackupPath();
+    if (!documentsPath) return null;
     try {
       return fs.statSync(documentsPath).mtimeMs;
     } catch {
@@ -496,7 +654,7 @@ function createDataStore(app, hooks = {}) {
   function getDataInfo() {
     return {
       primaryPath: getPrimaryPath(),
-      documentsPath: getDocumentsDataPath(),
+      documentsPath: getNewestDocumentsBackupPath() || getDocumentsDataPath(),
       documentsDir: getDocumentsDir(),
       lastDocumentsBackupAt: getDocumentsBackupTimestamp(),
     };

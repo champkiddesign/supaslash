@@ -2561,8 +2561,11 @@ ipcMain.handle('export-earnings-report-pdf', async (event, { html, defaultFileNa
 
 ipcMain.handle('restore-data-from-file', async (event) => {
   const parentWindow = BrowserWindow.fromWebContents(event.sender);
+  const documentsDir = dataStore.getDocumentsDir();
+  await fs.promises.mkdir(documentsDir, { recursive: true });
   const { canceled, filePaths } = await dialog.showOpenDialog(parentWindow, {
     title: 'Restore from backup',
+    defaultPath: documentsDir,
     filters: [{ name: 'JSON', extensions: ['json'] }],
     properties: ['openFile'],
   });

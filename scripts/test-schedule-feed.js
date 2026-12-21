@@ -172,6 +172,16 @@ async function runTests() {
         allDay: true,
         ganttColor: 'sky',
       },
+      {
+        id: 'trip',
+        text: 'Trip',
+        scheduledDate: '2026-12-18',
+        endDate: '2026-12-19',
+        windowStartMinutes: 0,
+        limitMs: 24 * 60 * 60 * 1000,
+        allDay: true,
+        ganttColor: 'gold',
+      },
     ],
   }, now);
 
@@ -193,10 +203,13 @@ async function runTests() {
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Too early'), false);
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Too late'), false);
   assert.strictEqual(feed.blocks.some((block) => block.title === 'Bad side'), false);
-  assert.ok(feed.blocks.filter((block) => block.title !== 'Holiday').every((block) => block.allDay === false));
+  assert.ok(feed.blocks.filter((block) => block.title !== 'Holiday' && block.title !== 'Trip').every((block) => block.allDay === false));
   const holiday = feed.blocks.find((block) => block.title === 'Holiday');
   assert.strictEqual(holiday.kind, 'sideEvent');
   assert.strictEqual(holiday.allDay, true);
+  const tripBlocks = feed.blocks.filter((block) => block.title === 'Trip');
+  assert.deepStrictEqual(tripBlocks.map((block) => block.date), ['2026-12-18', '2026-12-19']);
+  assert.ok(tripBlocks.every((block) => block.allDay === true && block.kind === 'sideEvent'));
 
   const morning = feed.blocks.find((block) => block.title === 'Morning');
   const morningStart = new Date(2026, 11, 16, 10, 5, 0);

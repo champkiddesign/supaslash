@@ -108,9 +108,12 @@ async function runTests() {
   assert.strictEqual(standup.subscriptionId, 'cal-1');
 
   const trip = byExternal(parsed.events, 'trip');
-  assert.deepStrictEqual(trip.map((event) => event.scheduledDate), ['2026-12-18', '2026-12-19']);
-  assert.ok(trip.every((event) => event.allDay === true && event.windowStartMinutes === 0));
-  assert.ok(trip.every((event) => event.limitMs === 24 * 60 * 60 * 1000));
+  assert.strictEqual(trip.length, 1);
+  assert.strictEqual(trip[0].scheduledDate, '2026-12-18');
+  assert.strictEqual(trip[0].endDate, '2026-12-19');
+  assert.strictEqual(trip[0].allDay, true);
+  assert.strictEqual(trip[0].windowStartMinutes, 0);
+  assert.strictEqual(trip[0].limitMs, 24 * 60 * 60 * 1000);
 
   const late = byExternal(parsed.events, 'late');
   assert.strictEqual(late.length, 2);

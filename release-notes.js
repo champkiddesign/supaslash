@@ -1,4 +1,33 @@
 const RELEASES = {
+  '1.0.33': {
+    releasedAt: '2026-12-21',
+    slides: [
+      {
+        title: 'All-day events from the date',
+        description: 'Hover a day on the week scheduler and a ghost outline appears. Click it to add an all-day event with a title, description, and color. The chip sits with the other all-day events, and you can open it later to edit or delete it.',
+      },
+      {
+        title: 'A color for every session',
+        description: 'Each session has a small color circle beside its name. Click the circle to pick a Session Color. New sessions get a color of their own. Tasks you schedule in that session use it unless you recolor the task.',
+      },
+      {
+        title: 'Templates can pick a session',
+        description: 'On the Templates screen, each task can have a default session. When you insert the template, that task lands in the chosen session if it still exists.',
+      },
+      {
+        title: 'Pick a session with Command-L',
+        description: 'While naming a new scheduler task, Command-L opens a compact session list. Search, use the arrow keys, and the draft takes that session’s color right away. In a task’s details, Command-L jumps to Move to session, and the arrow keys work there too.',
+      },
+      {
+        title: 'Archive and delete from the scheduler',
+        description: 'Archiving or deleting a session from the scheduler now shows the confirm dialog on top of the week, including Delete Forever.',
+      },
+      {
+        title: 'Small polish',
+        description: 'A few scheduler and modal updates:\n• All-day events can stretch across several days. Hover a chip for the knobs, and the name sits in the middle of the span.\n• Task details can search sessions, and Disable leaves a task out of the day’s estimate while locking the time field.\n• Each day shows its estimate total, and the sprint play button only appears on today.\n• Hold Command and drag a touching task to push and pull its neighbors without leaving gaps.\n• Finished scheduled tasks stay in the queue until you complete the session, or until the day rolls over.\n• Template session menus are wider, Quick Start from the scheduler opens in place, and Escape closes the open modal.\n• Documents backups keep dated copies and thin out older ones.',
+      },
+    ],
+  },
   '1.0.32': {
     releasedAt: '2026-12-20',
     slides: [

@@ -411,7 +411,7 @@
     <div id="data-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="data-modal-title">
       <div class="clear-session-modal-card data-modal-card">
         <h3 id="data-modal-title" class="clear-session-modal-title">Data &amp; backup</h3>
-        <p class="data-modal-body">Your tasks are saved on this Mac. A backup copy is kept in Documents/SupaSlash so you can recover after reinstalling.</p>
+        <p class="data-modal-body">Your tasks are saved on this Mac. Each backup is saved as its own dated file in Documents/SupaSlash so you can recover after reinstalling. Backups older than two months are thinned to one file per week.</p>
         <p id="data-modal-status" class="data-modal-status">Last backed up: Not yet backed up</p>
         <div class="data-modal-actions">
           <button id="data-backup-now-btn" class="clear-session-modal-btn" type="button">Back up now</button>
@@ -1101,8 +1101,29 @@
       <div class="task-detail-session-badge" id="task-detail-session-badge"></div>
       <label for="task-detail-name-input" class="task-detail-label">Title</label>
       <input id="task-detail-name-input" type="text" class="task-detail-name-input" autocomplete="off" />
-      <label for="task-detail-limit-input" class="task-detail-label">Estimated time</label>
-      <input id="task-detail-limit-input" type="text" class="task-detail-limit-input" placeholder="20m" autocomplete="off" />
+      <div class="task-detail-limit-headings">
+        <label for="task-detail-limit-input" class="task-detail-label">Estimated time</label>
+        <div class="task-detail-exclude-heading">
+          <label for="task-detail-exclude-estimate" class="task-detail-label task-detail-exclude-label">Disable</label>
+          <button
+            type="button"
+            id="task-detail-exclude-info"
+            class="task-detail-exclude-info"
+            aria-label="What Disable does"
+            title="Leave this task out of the day's estimated time."
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.25"/>
+              <path d="M8 7.1v4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              <circle cx="8" cy="5.15" r="0.7" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="task-detail-limit-row">
+        <input id="task-detail-limit-input" type="text" class="task-detail-limit-input" placeholder="20m" autocomplete="off" />
+        <input id="task-detail-exclude-estimate" class="task-detail-exclude-check" type="checkbox" />
+      </div>
       <div id="task-detail-billable-options" class="task-detail-billable-options hidden">
         <div class="billable-rate-row">
           <label for="task-detail-billable-rate-input" class="billable-field-label">Hourly rate</label>
@@ -1173,7 +1194,10 @@
         <button id="task-detail-done-btn" class="clear-session-modal-btn" type="button">Close</button>
       </div>
     </div>
-    <div id="task-detail-move-menu" class="task-detail-select-menu hidden" role="listbox" aria-label="Move to session"></div>
+    <div id="task-detail-move-menu" class="task-detail-select-menu task-detail-select-menu--search hidden" role="listbox" aria-label="Move to session">
+      <input id="task-detail-move-search" class="task-detail-select-search" type="text" maxlength="80" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off" spellcheck="false" />
+      <div id="task-detail-move-list" class="task-detail-select-list"></div>
+    </div>
     <div id="task-detail-template-menu" class="task-detail-select-menu hidden" role="listbox" aria-label="Template"></div>
   </div>
 
@@ -1303,6 +1327,7 @@
         <button id="templates-close-btn" class="clear-session-modal-btn clear-session-modal-btn--cancel" type="button">Close</button>
       </div>
     </div>
+    <div id="template-editor-session-menu" class="task-detail-select-menu hidden" role="listbox" aria-label="Default session"></div>
   </div>
 
   <div id="labs-modal" class="clear-session-modal hidden" role="dialog" aria-modal="true" aria-labelledby="labs-modal-title">
